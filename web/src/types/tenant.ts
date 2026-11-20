@@ -5,6 +5,7 @@
  * The single source of truth for all multi-tenant environmental metadata.
  * Resolved once per incoming request and passed down across the entire call stack.
  */
+export type FollowUpTier = 'disabled' | 'basic' | 'medium' | 'premium';
 export interface TenantConfig {
     _id: string;
     /** Sanity document tracking ID from the central platform administration registry */
@@ -55,4 +56,8 @@ export interface TenantConfig {
     /** Account subscription access state parameter string */
     status: 'active' | 'trial' | 'suspended';
     enableInsightsDashboard: boolean;
+
+    // Follow-Up Configuration
+    followUpTier: FollowUpTier;
+    followUpCustomBudget?: number;
 }

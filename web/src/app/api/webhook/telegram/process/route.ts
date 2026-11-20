@@ -4,7 +4,7 @@ import { generateText } from "ai";
 import { createTenantClient } from "@/sanity/client";
 import { detectIntent, IntentResult, IntentType } from "@/lib/ai/intent";
 import { Receiver } from "@upstash/qstash";
-import { sendFormattedMessage } from "@/lib/telegram/format";
+import { sendFormattedMessage, formatProductList, formatProductDetail } from "@/lib/telegram/format";
 import { getProductList, getProductDetails, getFAQs, getProductRecommendations } from "@/lib/sanity/queries";
 import type { TenantConfig } from "@/types/tenant";
 import { createOrUpdateBuyer, getBuyer, getOrCreateBuyer, updateBuyerProfile } from "@/lib/sanity/buyer";
@@ -20,6 +20,7 @@ import { handleQualification } from "@/services/bot/qualification";
 import { handleSearch } from "@/services/bot/search";
 import { handleStructured } from "@/services/bot/structured";
 import { BotServiceArgs } from "@/types/bot";
+import { recordBanditFeedback } from "@/lib/followup/bandit";
 // ─── 🚀 ROUTE D: VERCEL WORKFLOW SDK ───
 import { start } from "workflow/api";
 import { recommendationWorkflow } from "@/workflows/recommendation";
@@ -65,6 +66,80 @@ function cleanCategoryKeyword(catString?: string): string {
         .replace(/catalog/g, "")
         .replace(/items/g, "")
         .trim();
+}
+
+// ─── CALLBACK TOKEN NORMALISER ───────────────────────────────────────────────
+// The AI generator used to emit free-form callback_data ("show_options",
+// "chat_with_an_expert", …). Normalise every incoming token to a canonical
+// action so both old messages already sitting in chats and new ones work.
+const CALLBACK_TOKEN_ALIASES: Record<string, string> = {
+    show_options: "cmd_catalog",
+    show_me_options: "cmd_catalog",
+    view_options: "cmd_catalog",
+    view_catalog: "cmd_catalog",
+    browse_catalog: "cmd_catalog",
+    browse: "cmd_catalog",
+    catalog: "cmd_catalog",
+    chat_expert: "cmd_agent",
+    chat_with_an_expert: "cmd_agent",
+    talk_to_agent: "cmd_agent",
+    talk_to_expert: "cmd_agent",
+    talk_to_an_advisor: "cmd_agent",
+    speak_to_agent: "cmd_agent",
+    agent: "cmd_agent",
+    expert: "cmd_agent",
+    check_availability: "cmd_availability",
+    availability: "cmd_availability",
+    reserve: "cmd_reserve",
+    reserve_recommendation: "cmd_reserve",
+    reserve_item: "cmd_reserve",
+    more_details: "cmd_details",
+    product_details: "cmd_details",
+    details: "cmd_details",
+    stop_reminders: "cmd_opt_out",
+    stop_messages: "cmd_opt_out",
+    opt_out: "cmd_opt_out",
+    unsubscribe: "cmd_opt_out",
+    stop: "cmd_opt_out",
+};
+
+const CANONICAL_CALLBACK_TOKENS = [
+    "cmd_catalog",
+    "cmd_agent",
+    "cmd_details",
+    "cmd_availability",
+    "cmd_reserve",
+    "cmd_opt_out",
+];
+
+const CALLBACK_TOKEN_HEURISTICS: Array<[RegExp, string]> = [
+    [/(opt.?out|unsubscrib|stop|reminder|cancel)/, "cmd_opt_out"],
+    [/(expert|agent|human|support|advisor)/, "cmd_agent"],
+    [/(availab|stock|inventory)/, "cmd_availability"],
+    [/(reserv|checkout|buy_now|purchase)/, "cmd_reserve"],
+    [/(detail|more_info)/, "cmd_details"],
+    [/(catalog|option|browse|shop|product)/, "cmd_catalog"],
+];
+
+function normalizeCallbackToken(raw: string): string {
+    const token = (raw || "").trim();
+    if (!token) return "";
+    if (CANONICAL_CALLBACK_TOKENS.includes(token)) return token;
+
+    const key = token.toLowerCase().replace(/[\s-]+/g, "_");
+    if (CALLBACK_TOKEN_ALIASES[key]) return CALLBACK_TOKEN_ALIASES[key];
+
+    // Leave other namespaced flows (budget_*, onboarding_*, lang_*, interest_*,
+    // payment_poll_check) untouched so their existing handlers still match.
+    if (key.startsWith("budget_") || key.startsWith("onboarding_") || key.startsWith("lang_") || key.startsWith("interest_")) {
+        return token;
+    }
+    if (key.startsWith("cmd_")) return key;
+
+    for (const [pattern, canonical] of CALLBACK_TOKEN_HEURISTICS) {
+        if (pattern.test(key)) return canonical;
+    }
+    return token;
 }
 
 // src/app/api/webhook/telegram/process/route.ts
@@ -272,22 +347,59 @@ async function processUpdate(
 
     // ─── 🟢 PART 1: SECURE CALLBACK QUERY INTERCEPTOR GATES ───
     if (callbackQuery) {
-        const cbData = callbackQuery.data || "";
+        const rawCbData = (callbackQuery.data || "").trim();
+        const cbData = normalizeCallbackToken(rawCbData);
+
+        // ─── ⚡ INSTANT TAP ACKNOWLEDGEMENT ───
+        // Telegram keeps the button spinner alive until answerCallbackQuery runs.
+        // Acknowledge here, before any DB/network work, so a tap never looks dead —
+        // even when the handler below throws.
+        let callbackAcknowledged = false;
+        const acknowledgeTap = async (notice?: string) => {
+            if (callbackAcknowledged) return;
+            callbackAcknowledged = true;
+            const cleanTapToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
+            try {
+                await fetch(`https://api.telegram.org/bot${cleanTapToken}/answerCallbackQuery`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        callback_query_id: callbackQuery.id,
+                        ...(notice ? { text: notice } : {}),
+                    }),
+                });
+            } catch (e) { }
+        };
+        await acknowledgeTap();
+
+        // 🛑 A0. FOLLOW-UP OPT-OUT CALLBACK HOOK
+        if (cbData === "cmd_opt_out") {
+            console.log(`[Callback Interceptor][${tenant.companyName}] User ${telegramId} requested opt-out.`);
+            await acknowledgeTap();
+
+            const tenantId = tenant.id || tenant._id;
+            await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "opted_out").catch(() => {});
+            await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+            await updateBuyerProfile(telegramId, tenantClient, {
+                followUpStatus: "opted_out",
+                disqualificationReason: "USER_CLICKED_STOP",
+            }).catch(() => {});
+
+            const isAmharic = existingBuyer?.preferredLanguage === "am";
+            const optOutMsg = isAmharic
+                ? "🛑 <b>ከክትትል መልእክቶች ተሰርዘዋል።</b>\n\nከእንግዲህ አስታዋሽ መልእክት አይላክልዎትም። በማንኛውም ጊዜ ጥያቄ ሲኖርዎት እዚህ መልእክት መላክ ይችላሉ!"
+                : "🛑 <b>You have unsubscribed from follow-up reminders.</b>\n\nWe will not send any further follow-up touches. Feel free to message us anytime you need assistance!";
+
+            await sendFormattedMessage(tenant.telegramBotToken, chatId, optOutMsg, "HTML", null);
+            return;
+        }
 
         // A. 💳 THE REAL-TIME PAYMENT CONFIRMATION POLLING CONTROLLER (PRESERVED)
         if (cbData === "payment_poll_check") {
             console.log(`[Polling Interceptor][${tenant.companyName}] User ${telegramId} clicked 'Payment Confirmed'. Polling isolated cache.`);
 
-            // Defuse the Telegram button loading ring instantly to keep the UI highly responsive
-            const cleanToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
-            const ackUrl = `https://api.telegram.org/bot${cleanToken}/answerCallbackQuery`
-            try {
-                await fetch(ackUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ callback_query_id: callbackQuery.id }),
-                });
-            } catch (e) { }
+            // Tap already acknowledged above for instant UI feedback
+            await acknowledgeTap();
 
             // ─── RESILIENT SKU RESOLUTION FOR POLL CHECK ───
             let targetProductSku = "";
@@ -341,6 +453,19 @@ async function processUpdate(
             if (verified) {
                 console.log(`[Polling Interceptor][${tenant.companyName}] Payment MATCH FOUND! Unrolling success message.`);
 
+                // Follow-Up Engine Preemption: Mark buyer as converted so no further follow-up touches are dispatched
+                const tenantId = tenant.id || tenant._id;
+                await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "converted").catch(() => {});
+                await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+                await updateBuyerProfile(telegramId, tenantClient, {
+                    followUpStatus: "converted",
+                }).catch(() => {});
+
+                // Closed-loop bandit reward signal (conversion = 3x weight)
+                if (existingBuyer?.lastStrategyUsed) {
+                    await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "conversion").catch(() => {});
+                }
+
                 const successText = isAmharic
                     ? `🎉 <b>ክፍያዎ በተሳካ ሁኔታ ተረጋግጧል!</b>\n\nስለ መረጡን እናመሰግናለን! ትዕዛዝዎ <b>📦 ተመዝግቧል</b>። በአሁኑ ወቅት የሽያጭ ቡድናችን ዕቃውን ለእርስዎ ለማዘጋጀት እየሠራ ይገኛል። ለተጨማሪ መረጃ ወይም የማድረሻ ሁኔታን ለመከታተል በቀጥታ እዚህ ያግኙን፦ ${tenant.supportHandle}። መልካም ቀን!`
                     : `🎉 <b>Payment Confirmed Successfully!</b>\n\nThank you for your purchase! Your order for <b>'${payload?.productName || payload?.productSku}'</b> has been securely locked in. Our logistics team is now preparing your fulfillment. For any assistance or delivery updates, feel free to reach out to us at ${tenant.supportHandle}!`;
@@ -361,9 +486,7 @@ async function processUpdate(
 
         // B. 📊 BANT SURVEY INTERACTIVE BUTTON RESPONSE CAPTURING FLOWS
         if (cbData.startsWith("budget_")) {
-            const cleanToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
-            const ackUrl = `https://api.telegram.org/bot${cleanToken}/answerCallbackQuery`;
-            try { await fetch(ackUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callback_query_id: callbackQuery.id }) }); } catch (e) { }
+            await acknowledgeTap();
 
             const selectedBudgetRange = cbData.replace("budget_", "").replace("_", "-");
             const qualificationKey = `qualification:${telegramId}`;
@@ -378,11 +501,334 @@ async function processUpdate(
             await sendFormattedMessage(tenant.telegramBotToken, chatId, surveyProgressText, "HTML", null);
             return;
         }
+
+        // ─── 🧭 CANONICAL FOLLOW-UP ACTION DISPATCH ───
+        // Emitted by the AI generator, the curated templates and the dormant
+        // reactivation nudges. Before this dispatch existed these tokens fell
+        // through to the `if (!message || !message.text) return;` guard below,
+        // so every tap was a silent no-op.
+        if (
+            cbData === "cmd_catalog" ||
+            cbData === "cmd_agent" ||
+            cbData === "cmd_details" ||
+            cbData === "cmd_availability" ||
+            cbData === "cmd_reserve"
+        ) {
+            const tenantId = tenant.id || tenant._id;
+            const isAmharic = existingBuyer?.preferredLanguage === "am";
+            const buyerNeed = (existingBuyer?.coreNeed || "").trim();
+
+            // Keyword patterns for catalog matching. The buyer's coreNeed is often a
+            // whole phrase ("electronics product recommendation"), so matching the
+            // raw string against category/name matched nothing — split it into
+            // meaningful words instead.
+            const NEED_STOPWORDS = new Set([
+                "product", "products", "recommendation", "recommendations", "item", "items",
+                "looking", "for", "the", "a", "an", "and", "or", "of", "in", "to", "some",
+                "any", "best", "good", "need", "want", "buy",
+            ]);
+            const needKeywords = Array.from(
+                new Set(
+                    `${buyerNeed} ${((existingBuyer as any)?.interests || []).join(" ")}`
+                        .toLowerCase()
+                        .split(/[^a-z0-9]+/)
+                        .filter((word) => word.length > 2 && !NEED_STOPWORDS.has(word))
+                )
+            );
+
+            // A tap IS a reply: stamp activity and pause any live sequence so the
+            // workflow's pre-flight check stops dispatching further touches.
+            await tenantRedis.set(`fup:activity:${tenantId}:${telegramId}`, Date.now().toString()).catch(() => {});
+            const liveSequenceStatus = await tenantRedis.get(`fup:status:${tenantId}:${telegramId}`).catch(() => null);
+            if (liveSequenceStatus === "in_sequence") {
+                console.log(`[Callback Interceptor][${tenant.companyName}] Tap from ${telegramId} paused the active follow-up sequence.`);
+                await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+                await updateBuyerProfile(telegramId, tenantClient, { followUpStatus: "paused" }).catch(() => {});
+                if (existingBuyer?.lastStrategyUsed) {
+                    await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
+                }
+            }
+
+            // Deterministic catalog matcher — no AI tokens, no hallucinated prices.
+            const matchProducts = async (limit = 5): Promise<any[]> => {
+                if (needKeywords.length > 0) {
+                    const patterns = needKeywords.map((keyword) => `*${keyword}*`);
+                    const byNeed = await tenantClient.fetch(
+                        `*[_type == "product" && (
+                            lower(coalesce(category, "")) match $patterns ||
+                            lower(coalesce(name, "")) match $patterns ||
+                            lower(coalesce(description, "")) match $patterns
+                        )] | order(inStock desc, price asc) [0...20]{
+                            name, "slug": slug.current, price, inStock, category, description
+                        }`,
+                        { patterns }
+                    ).catch(() => []);
+                    if (byNeed && byNeed.length > 0) return byNeed.slice(0, limit);
+                }
+                const fallback = await tenantClient.fetch(
+                    `*[_type == "product"] | order(inStock desc, price asc) [0...20]{
+                        name, "slug": slug.current, price, inStock, category, description
+                    }`
+                ).catch(() => []);
+                return (fallback || []).slice(0, limit);
+            };
+
+            const helpKeyboard = {
+                inline_keyboard: [
+                    [{ text: isAmharic ? "🛍 ካታሎግ ይመልከቱ" : "🛍 View Catalog", callback_data: "cmd_catalog" }],
+                    [{ text: isAmharic ? "💬 ከባለሙያ ጋር ተነጋገሩ" : "💬 Chat with an Expert", callback_data: "cmd_agent" }],
+                    [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                ],
+            };
+
+            const noMatchText = isAmharic
+                ? `😔 አሁን ከፍላጎትዎ ጋር የሚስማማ ዕቃ አልተገኘም። ቡድናችን ሊረዳዎት ይችላል፦ ${tenant.supportHandle}`
+                : `😔 No products matched your need right now. Our team can help — reach us at ${tenant.supportHandle}.`;
+
+            switch (cbData) {
+                // 🛍 "Show Me Options" → real catalog results for this buyer's coreNeed
+                case "cmd_catalog": {
+                    const products = await matchProducts(5);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_catalog → ${products.length} product(s) for need "${buyerNeed}".`);
+                    if (products.length === 0) {
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, noMatchText, null, helpKeyboard);
+                        return;
+                    }
+                    console.log(`[Callback Action][${tenant.companyName}] Catalog results: ${products.map((p: any) => p.name).join(" | ")}`);
+                    await sendFormattedMessage(
+                        tenant.telegramBotToken,
+                        chatId,
+                        formatProductList(products as any, tenant.companyName),
+                        "Markdown",
+                        {
+                            inline_keyboard: [
+                                [{ text: isAmharic ? "💬 ከባለሙያ ጋር ተነጋገሩ" : "💬 Chat with an Expert", callback_data: "cmd_agent" }],
+                                [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                            ],
+                        }
+                    );
+                    return;
+                }
+
+                // 📦 "Check Availability" → live stock picture for this buyer's need
+                case "cmd_availability": {
+                    const products = await matchProducts(5);
+                    const inStock = products.filter((p: any) => p.inStock);
+                    const soldOut = products.filter((p: any) => !p.inStock);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_availability → ${inStock.length} in stock / ${soldOut.length} sold out.`);
+
+                    const lines: string[] = [
+                        isAmharic ? "📦 የዕቃ አቅርቦት ሁኔታ" : "📦 Current availability",
+                    ];
+                    if (buyerNeed) lines.push(`(${buyerNeed})`);
+                    lines.push("");
+                    inStock.forEach((p: any) => lines.push(`🟢 ${p.name} — ${p.price} ETB`));
+                    soldOut.forEach((p: any) => lines.push(`🔴 ${p.name} — ${isAmharic ? "አልቋል" : "sold out"}`));
+                    if (inStock.length === 0 && soldOut.length === 0) lines.push(noMatchText);
+
+                    await sendFormattedMessage(tenant.telegramBotToken, chatId, lines.join("\n"), null, {
+                        inline_keyboard: [
+                            [{ text: isAmharic ? "🛍 አንዱን ያስይዙ" : "🛍 Reserve One", callback_data: "cmd_reserve" }],
+                            [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                        ],
+                    });
+                    return;
+                }
+
+                // 📄 "More Details" → full product card for the closest match
+                case "cmd_details": {
+                    const [top] = await matchProducts(1);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_details → ${top?.slug ?? "no match"}.`);
+                    if (!top?.slug) {
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, noMatchText, null, helpKeyboard);
+                        return;
+                    }
+                    const detail = await getProductDetails(tenantClient, top.slug);
+                    await sendFormattedMessage(
+                        tenant.telegramBotToken,
+                        chatId,
+                        detail
+                            ? formatProductDetail(detail)
+                            : (isAmharic ? "የዕቃው ዝርዝር አሁን አልተገኘም።" : "That product's details are unavailable right now."),
+                        "Markdown",
+                        helpKeyboard
+                    );
+                    return;
+                }
+
+                // 👤 "Chat with an Expert" → human handoff, sequence paused
+                case "cmd_agent": {
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_agent → ${telegramId} requested a human expert.`);
+                    await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+                    await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+                    await updateBuyerProfile(telegramId, tenantClient, {
+                        followUpStatus: "paused",
+                        needsHumanEscalation: true,
+                        escalationReason: "USER_REQUESTED_HUMAN",
+                    }).catch(() => {});
+                    if (existingBuyer?.lastStrategyUsed) {
+                        await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
+                    }
+                    await sendFormattedMessage(
+                        tenant.telegramBotToken,
+                        chatId,
+                        isAmharic
+                            ? `👤 የሽያጭ ባለሙያችን በቅርቡ ያገኝዎታል።\n\nለፈጣን እገዛ፦ ${tenant.supportHandle}`
+                            : `👤 Connecting you with a human expert.\n\nA member of our team will reach out shortly. For immediate help: ${tenant.supportHandle}`,
+                        null,
+                        helpKeyboard
+                    );
+                    return;
+                }
+
+                // 💳 "Reserve Recommendation" → checkout session + payment link
+                case "cmd_reserve": {
+                    const [top] = await matchProducts(1);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_reserve → ${top?.name ?? "no match"}.`);
+                    if (!top) {
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, noMatchText, null, helpKeyboard);
+                        return;
+                    }
+                    const productSku = (top.slug || top.name || "item")
+                        .toString()
+                        .trim()
+                        .toLowerCase()
+                        .replace(/\s+/g, "-")
+                        .replace(/[^a-z0-9-_]/g, "");
+                    const sessionToken = generateCheckoutSessionToken(String(chatId), productSku);
+                    await tenantRedis.set(
+                        `checkout:session:${chatId}:${productSku}`,
+                        JSON.stringify({
+                            sessionToken,
+                            tenantId,
+                            telegramId: chatId,
+                            productSku,
+                            productName: top.name,
+                            status: "pending_payment",
+                            createdAt: new Date().toISOString(),
+                        }),
+                        { ex: 1800 }
+                    ).catch(() => {});
+
+                    const rawCheckoutHost = (
+                        process.env.NEXT_PUBLIC_VERCEL_URL ||
+                        process.env.VERCEL_URL ||
+                        process.env.NEXT_PUBLIC_SITE_URL ||
+                        "localhost:3000"
+                    ).trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+                    const isLocalCheckoutHost =
+                        !rawCheckoutHost ||
+                        rawCheckoutHost.includes("localhost") ||
+                        rawCheckoutHost.includes("127.0.0.1");
+                    const checkoutProtocol = isLocalCheckoutHost ? "http" : "https";
+                    const sandboxUrl = `${checkoutProtocol}://${rawCheckoutHost}/checkout-sandbox?sessionToken=${sessionToken}&tenantId=${tenantId}&telegramId=${chatId}&productSku=${productSku}&productName=${encodeURIComponent(top.name)}`;
+
+                    await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+                    await updateBuyerProfile(telegramId, tenantClient, { followUpStatus: "paused" }).catch(() => {});
+
+                    // Plain text only: this message is sent with parseMode null, so HTML
+                    // tags would render literally in the chat bubble.
+                    const reserveCopy = isAmharic
+                        ? `🛍 ${top.name} ለመግዛት ተዘጋጅቷል።\n\nከታች ያለውን የክፍያ አማራጭ በመጫን ክፍያውን ይፈጽሙ።`
+                        : `🛍 ${top.name} is ready for purchase.\n\nPlease tap the checkout button below and complete your payment.`;
+
+                    const expertButton = {
+                        text: isAmharic ? "💬 ከባለሙያ ጋር ተነጋገሩ" : "💬 Talk to an Expert",
+                        callback_data: "cmd_agent",
+                    };
+
+                    // Telegram rejects inline URL buttons pointing at localhost, so in
+                    // local development the checkout link is sent as text instead and
+                    // only the expert handoff is offered as a button.
+                    try {
+                        await sendFormattedMessage(
+                            tenant.telegramBotToken,
+                            chatId,
+                            isLocalCheckoutHost ? `${reserveCopy}\n\n${sandboxUrl}` : reserveCopy,
+                            null,
+                            isLocalCheckoutHost
+                                ? { inline_keyboard: [[expertButton]] }
+                                : {
+                                    inline_keyboard: [
+                                        [{ text: isAmharic ? "💳 ክፍያ ፈጽም" : "💳 Checkout", url: sandboxUrl }],
+                                        [expertButton],
+                                    ],
+                                }
+                        );
+                    } catch (reserveErr: any) {
+                        console.warn(`[Callback Action][${tenant.companyName}] Reserve markup rejected (${reserveErr.message}). Sending plain link.`);
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, `${reserveCopy}\n\n${sandboxUrl}`, null, null);
+                    }
+                    return;
+                }
+            }
+        }
+
+        // ─── 🧯 UNRECOGNISED TAP → HELP MENU (never a silent dead end) ───
+        console.log(`[Callback Interceptor][${tenant.companyName}] Unmapped callback token "${rawCbData}" from ${telegramId} — serving the help menu.`);
+        const isAmharicFallback = existingBuyer?.preferredLanguage === "am";
+        await sendFormattedMessage(
+            tenant.telegramBotToken,
+            chatId,
+            isAmharicFallback
+                ? "😊 ይህ አማራጭ ጊዜው አልፎበታል። ከታች ካሉት ይምረጡ፦"
+                : "😊 That option has expired. Here's what I can do for you right now:",
+            null,
+            {
+                inline_keyboard: [
+                    [{ text: "🛍 View Catalog", callback_data: "cmd_catalog" }],
+                    [{ text: "💬 Chat with an Expert", callback_data: "cmd_agent" }],
+                    [{ text: "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                ],
+            }
+        );
+        return;
     }
 
     // ─── 🚦 PART 2: DYNAMIC CONVERSATIONAL INTENT SWITCH CONTROLLER ───
     if (!message || !message.text) return;
     const userText = message.text;
+
+    const tenantId = tenant.id || tenant._id;
+
+    // 1. Record user activity timestamp to protect against follow-up race conditions
+    await tenantRedis.set(`fup:activity:${tenantId}:${telegramId}`, Date.now().toString()).catch(() => {});
+
+    // 2. Immediate Opt-Out text detection
+    const normalizedText = userText.trim().toLowerCase();
+    const optOutKeywords = ["stop", "unsubscribe", "cancel", "አቁም", "ይቅር"];
+    if (optOutKeywords.includes(normalizedText)) {
+        console.log(`[Gatekeeper][${tenant.companyName}] User ${telegramId} sent opt-out keyword: "${normalizedText}". Halting follow-ups.`);
+        await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "opted_out").catch(() => {});
+        await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+        await updateBuyerProfile(telegramId, tenantClient, {
+            followUpStatus: "opted_out",
+            disqualificationReason: "USER_TEXT_STOP",
+        }).catch(() => {});
+
+        const isAmharic = existingBuyer?.preferredLanguage === "am";
+        const optOutConfirm = isAmharic
+            ? "🛑 <b>ከክትትል መልእክቶች ተሰርዘዋል።</b>\n\nከእንግዲህ አስታዋሽ መልእክት አይላክልዎትም። በማንኛውም ጊዜ ጥያቄ ሲኖርዎት እዚህ መልእክት መላክ ይችላሉ!"
+            : "🛑 <b>You have unsubscribed from follow-up reminders.</b>\n\nWe won't send you any further follow-up touches. Feel free to message us anytime you need help!";
+
+        await sendFormattedMessage(tenant.telegramBotToken, chatId, optOutConfirm, "HTML", null);
+        return;
+    }
+
+    // 3. Pause active follow-up if buyer is currently in sequence (they just replied!)
+    const currentFupStatus = await tenantRedis.get(`fup:status:${tenantId}:${telegramId}`).catch(() => null);
+    if (currentFupStatus === "in_sequence") {
+        console.log(`[Gatekeeper][${tenant.companyName}] Buyer ${telegramId} replied. Pausing active follow-up sequence.`);
+        await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+        await updateBuyerProfile(telegramId, tenantClient, {
+            followUpStatus: "paused",
+        }).catch(() => {});
+
+        // Closed-loop bandit reward signal (reply = 1x weight)
+        if (existingBuyer?.lastStrategyUsed) {
+            await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
+        }
+    }
 
     // ─── 🟢 NEW: INITIALIZE THE AUTOMATED TYPING TICKER LOOP ───
     console.log(`[Chat Action Indicator] Initializing visual typing loop for chat: ${chatId}`);

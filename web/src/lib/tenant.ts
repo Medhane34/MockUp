@@ -59,7 +59,9 @@ export async function getTenantConfig(tenantId: string): Promise<TenantConfig> {
         monthlyAiCostLimit,
         maxMemoryLimit,
         status,
-        enableInsightsDashboard
+        enableInsightsDashboard, 
+        followUpTier,
+        followUpCustomBudget,
     }`;
 
     try {

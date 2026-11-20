@@ -1,0 +1,658 @@
+$ next dev --port 3000
+▲ Next.js 16.2.4 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://192.168.1.4:3000
+- Environments: .env
+✓ Ready in 381ms
+workflows build complete (14 steps, 2 workflows, time 593ms)
+⚠ Warning: Next.js inferred your workspace root, but it may not be correct.
+ We detected multiple lockfiles and selected the directory of /Users/daniel/pnpm-lock.yaml as the root directory.
+ To silence this warning, set `turbopack.root` in your Next.js config, or consider removing one of the lockfiles if it's not needed.
+   See https://nextjs.org/docs/app/api-reference/config/next-config-js/turbopack#root-directory for more information.
+ Detected additional lockfiles: 
+   * /Users/daniel/Documents/Next.Js-Course /Aligoo-MockUp/web/pnpm-workspace.yaml
+   * /Users/daniel/Documents/Next.Js-Course /Aligoo-MockUp/pnpm-workspace.yaml
+   * /Users/daniel/Documents/Next.Js-Course /pnpm-lock.yaml
+
+
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+ GET / 200 in 695ms (next.js: 505ms, application-code: 190ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Upstash Engine] Global environment override variables successfully purged from memory.
+[Tenant Registry] Cache MISS. Querying Central Platform Registry for ID: 3c25119e-ad56-4dbb-ab44-ed0fa909a590
+[Redis Factory] Creating direct REST isolation pipe for Aligoo at https://nice-dane-115013.upstash.io
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+ GET /api/test/followup/live?tenantId=3c25119e-ad56-4dbb-ab44-ed0fa909a590&telegramId=360786041&tier=medium&delay=45&reset=true 200 in 3.5s (next.js: 279ms, application-code: 3.3s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+ POST /.well-known/workflow/v1/flow 200 in 161ms (next.js: 75ms, application-code: 86ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+ POST /.well-known/workflow/v1/step 200 in 2.8s (next.js: 95ms, application-code: 2.7s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 20ms (next.js: 1801µs, application-code: 19ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 55ms (next.js: 6ms, application-code: 49ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+ POST /.well-known/workflow/v1/step 200 in 1951ms (next.js: 3ms, application-code: 1948ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 31ms (next.js: 3ms, application-code: 28ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[AI Generator][Aligoo] Generated VALUE_ADD message for f: "Hi f! Interested in electronics? To help find the ..."
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Follow-Up Step 3][Aligoo] ✅ Touch 1 (VALUE_ADD, AI=true) dispatched to 360786041
+ POST /.well-known/workflow/v1/step 200 in 8.8s (next.js: 2ms, application-code: 8.8s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 27ms (next.js: 3ms, application-code: 24ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 41ms (next.js: 4ms, application-code: 37ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+ POST /.well-known/workflow/v1/step 200 in 2.5s (next.js: 1284µs, application-code: 2.5s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 29ms (next.js: 1718µs, application-code: 28ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[AI Generator][Aligoo] Generated INVENTORY_URGENCY message for f: "Hi f! Just a friendly heads-up: popular electronic..."
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Follow-Up Step 3][Aligoo] ✅ Touch 2 (INVENTORY_URGENCY, AI=true) dispatched to 360786041
+ POST /.well-known/workflow/v1/step 200 in 7.7s (next.js: 1290µs, application-code: 7.7s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 3/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 26ms (next.js: 2ms, application-code: 24ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 3/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 65ms (next.js: 6ms, application-code: 59ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+ POST /.well-known/workflow/v1/step 200 in 1953ms (next.js: 1923µs, application-code: 1951ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 3/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 41ms (next.js: 1705µs, application-code: 40ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[AI Generator][Aligoo] Generated GENTLE_BREAKUP message for f: "Hi f, it seems our electronics recommendations are..."
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Follow-Up Step 3][Aligoo] ✅ Touch 3 (GENTLE_BREAKUP, AI=true) dispatched to 360786041
+ POST /.well-known/workflow/v1/step 200 in 7.7s (next.js: 1304µs, application-code: 7.7s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 3/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 49ms (next.js: 1874µs, application-code: 47ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Follow-Up][Aligoo] Sequence completed. Buyer 360786041 transitioned to Dormant (Exhausted).
+ POST /.well-known/workflow/v1/step 200 in 1810ms (next.js: 1246µs, application-code: 1809ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[Follow-Up Workflow][Aligoo] Initializing durable sequence for buyer 360786041 (Tier: medium)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 1/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 2/3 (Dynamic=true, TestMode=true)
+[Follow-Up Workflow][Aligoo] Entering durable sleep (45s) before Touch 3/3 (Dynamic=true, TestMode=true)
+ POST /.well-known/workflow/v1/flow 200 in 55ms (next.js: 1535µs, application-code: 54ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Exception during custom signature verification loops: Error [SignatureError]: Invalid Compact JWS
+    at async POST (src/app/api/webhook/telegram/process/route.ts:195:29)
+  193 |
+  194 |             const signature = request.headers.get("upstash-signature");
+> 195 |             const isValid = await receiver.verify({
+      |                             ^
+  196 |                 signature: signature || "",
+  197 |                 body: rawBody, // Matches against the untransformed string data block
+  198 |             });
+ POST /api/webhook/telegram/process 401 in 2.3s (next.js: 2.1s, application-code: 163ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Redis Factory] Creating direct REST isolation pipe for Aligoo at https://nice-dane-115013.upstash.io
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_catalog → 5 product(s) for need "electronics product recommendation".
+[Callback Action][Aligoo] Catalog results: Sony Wireless Earbuds | Automatic Coffee Maker | Premium Leather Jacket | Organic Sidama Honey | Samsung Galaxy A35
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 4.7s (next.js: 4ms, application-code: 4.7s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_catalog → 3 product(s) for need "electronics product recommendation".
+[Callback Action][Aligoo] Catalog results: Sony Wireless Earbuds | Samsung Galaxy A35 | Mac Book Pro 
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 4.5s (next.js: 14ms, application-code: 4.5s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_availability → 3 in stock / 0 sold out.
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 3.7s (next.js: 4ms, application-code: 3.7s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_details → sony-wireless-earbuds.
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 3.1s (next.js: 4ms, application-code: 3.1s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_reserve → Sony Wireless Earbuds.
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+[QStash Processor][Aligoo] Error processing message: Error: Telegram sendMessage failed: {"ok":false,"error_code":400,"description":"Bad Request: inline keyboard button URL 'http://localhost:3000/checkout-sandbox?sessionToken=7ccbb5831d475b309a79f0d15c5c2bae&tenantId=3c25119e-ad56-4dbb-ab44-ed0fa909a590&telegramId=360786041&productSku=sony-wireless-earbuds&productName=Sony%20Wireless%20Earbuds' is invalid: Wrong HTTP URL"}
+    at sendFormattedMessage (src/lib/telegram/format.ts:122:11)
+    at async processUpdate (src/app/api/webhook/telegram/process/route.ts:720:21)
+    at async POST (src/app/api/webhook/telegram/process/route.ts:250:9)
+  120 |       throw new Error(`Telegram fallback delivery failed: ${await fallbackRes.text()}`);
+  121 |     }
+> 122 |     throw new Error(`Telegram sendMessage failed: ${err}`);
+      |           ^
+  123 |   }
+  124 | }
+  125 |
+ POST /api/webhook/telegram/process 500 in 4.4s (next.js: 8ms, application-code: 4.4s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_agent → 360786041 requested a human expert.
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Adaptive Bandit Feedback] Recorded reply for strategy "GENTLE_BREAKUP" in niche "ecommerce"
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 3.1s (next.js: 5ms, application-code: 3.1s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_catalog → 3 product(s) for need "electronics product recommendation".
+[Callback Action][Aligoo] Catalog results: Sony Wireless Earbuds | Samsung Galaxy A35 | Mac Book Pro 
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 1355ms (next.js: 4ms, application-code: 1351ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Interceptor][Aligoo] Unmapped callback token "mystery_token" from 360786041 — serving the help menu.
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 1138ms (next.js: 5ms, application-code: 1133ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Interceptor][Aligoo] User 360786041 requested opt-out.
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 2.6s (next.js: 3ms, application-code: 2.6s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+[QStash Processor] Received a new background task payload
+[QStash Processor][Aligoo] Tenant signature verified successfully.
+[Gatekeeper State Shunt] Suppressed event subscription for: error
+[Gatekeeper State Shunt] Suppressed event subscription for: ready
+[Gatekeeper State Shunt] Suppressed event subscription for: reconnecting
+[Gatekeeper State Shunt] Suppressed event subscription for: end
+[Callback Action][Aligoo] cmd_reserve → Sony Wireless Earbuds.
+[Buyer Engine] Committing patch mutations to Sanity document: 67DdE3aKx6xHZlkgkD3kcm
+[Telegram Transport Request] Dispatching message payload to endpoint: https://api.telegram.org/bot8948.../sendMessage
+ POST /api/webhook/telegram/process 200 in 4.5s (next.js: 15ms, application-code: 4.5s)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+ GET / 200 in 79ms (next.js: 13ms, application-code: 66ms)

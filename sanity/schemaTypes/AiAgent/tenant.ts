@@ -1,3 +1,5 @@
+import { defineField } from "sanity";
+
 // studio/schemaTypes/AiAgent/tenant.ts
 export default {
     name: 'tenant',
@@ -190,7 +192,7 @@ export default {
               description: 'Topic ID for AI task queue (e.g., "ai-tasks-muko")',
   
           },
-   */
+     */
         // ─── 10. AI Usage Limits & Billing ──────────────────────────────────
         {
             name: 'maxMemoryLimit',
@@ -264,8 +266,33 @@ export default {
             type: "boolean",
             description: "Toggle on to grant this merchant access to the automated success scores, sentiment, and content gap metric charts.",
             initialValue: true, // Enabled by default for standard onboarding trials
-        }
+        },
+        // Follow Up System 
 
+        // Inside sanity/schemaTypes/AiAgent/tenant.ts -> fields array:
 
+        defineField({
+            name: 'followUpTier',
+            title: 'Follow-Up Engine Tier',
+            type: 'string',
+            options: {
+                list: [
+                    { title: 'Disabled (No automated follow-ups)', value: 'disabled' },
+                    { title: 'Basic (Fixed 24/72/168h + Safe Templates)', value: 'basic' },
+                    { title: 'Medium (Smart Dynamic + AI Personalization + Payment Check)', value: 'medium' },
+                    { title: 'Premium (Full Relationship Intelligence + Human Escalation)', value: 'premium' },
+                ],
+                layout: 'radio',
+            },
+            initialValue: 'basic',
+            validation: (Rule) => Rule.required(),
+        }),
+
+        defineField({
+            name: 'followUpCustomBudget',
+            title: 'Weekly Attention Budget Override',
+            type: 'number',
+            description: 'Max proactive messages per buyer per 7 days. Leave empty to use tier defaults (Basic: 2, Medium: 3, Premium: 4).',
+        }),
     ],
 };

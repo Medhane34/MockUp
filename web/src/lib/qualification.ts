@@ -34,19 +34,19 @@ export async function shadowExtractQualification(userMessage: string): Promise<a
 
     const explicitApiKey = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
 
-    if (!explicitApiKey) {
+    if (!vercelGateway) {
         console.warn("[Shadow AI] Skipped: GOOGLE_API_KEY is not configured inside the serverless vault environment.");
         return null;
     }
 
-    // Initialize a raw, un-proxied Google provider connection instance pointing directly to Google's master servers
-    const directGoogleProvider = createGoogleGenerativeAI({
-        apiKey: explicitApiKey.trim(),
-    });
+    /*    // Initialize a raw, un-proxied Google provider connection instance pointing directly to Google's master servers
+       const directGoogleProvider = createGoogleGenerativeAI({
+           apiKey: explicitApiKey.trim(),
+       }); */
 
     try {
         const { object } = await generateObject({
-            model: directGoogleProvider('gemini-1.5-flash'),
+            model: gateway('google/gemini-2.5-flash'),
             schema: z.object({
                 coreNeed: z.string().optional().describe("Clean extracted summary of what specific item or service they seek (e.g. 'Addis city tour', 'historical package'). Leave blank if greeting."),
                 budgetRange: z.enum([

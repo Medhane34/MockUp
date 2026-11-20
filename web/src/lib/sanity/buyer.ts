@@ -64,6 +64,19 @@ export async function updateBuyerProfile(
         firstName?: string;
         phone?: string;
         preferredLanguage?: string;
+        // Follow-Up Subsystem Tracking
+        followUpStatus?: 'pending' | 'in_sequence' | 'paused' | 'converted' | 'exhausted' | 'opted_out' | string;
+        followUpTouchCount?: number;
+        // null explicitly unsets the field in Sanity (used by the test reset routes)
+        lastFollowUpSentAt?: string | null;
+        nextFollowUpScheduledAt?: string | null;
+        lastStrategyUsed?: string | null;
+        disqualificationReason?: string | null;
+        // Phase 3: Adaptive & Human Escalation Fields
+        needsHumanEscalation?: boolean;
+        escalationReason?: string | null;
+        dormantReactivationCount?: number;
+        lastDormantReactivationAt?: string;
     }
 ) {
     const buyer = await getBuyer(telegramId, tenantClient);
@@ -95,6 +108,20 @@ export async function updateBuyerProfile(
     if (updateData.firstName !== undefined) patchPayload.firstName = updateData.firstName;
     if (updateData.phone !== undefined) patchPayload.phone = updateData.phone;
     if (updateData.preferredLanguage !== undefined) patchPayload.preferredLanguage = updateData.preferredLanguage;
+
+    // 🚀 FOLLOW-UP SUBSYSTEM FIELD HOOKS:
+    if (updateData.followUpStatus !== undefined) patchPayload.followUpStatus = updateData.followUpStatus;
+    if (updateData.followUpTouchCount !== undefined) patchPayload.followUpTouchCount = updateData.followUpTouchCount;
+    if (updateData.lastFollowUpSentAt !== undefined) patchPayload.lastFollowUpSentAt = updateData.lastFollowUpSentAt;
+    if (updateData.nextFollowUpScheduledAt !== undefined) patchPayload.nextFollowUpScheduledAt = updateData.nextFollowUpScheduledAt;
+    if (updateData.lastStrategyUsed !== undefined) patchPayload.lastStrategyUsed = updateData.lastStrategyUsed;
+    if (updateData.disqualificationReason !== undefined) patchPayload.disqualificationReason = updateData.disqualificationReason;
+
+    // 🌟 PHASE 3 ADAPTIVE & HUMAN ESCALATION HOOKS:
+    if (updateData.needsHumanEscalation !== undefined) patchPayload.needsHumanEscalation = updateData.needsHumanEscalation;
+    if (updateData.escalationReason !== undefined) patchPayload.escalationReason = updateData.escalationReason;
+    if (updateData.dormantReactivationCount !== undefined) patchPayload.dormantReactivationCount = updateData.dormantReactivationCount;
+    if (updateData.lastDormantReactivationAt !== undefined) patchPayload.lastDormantReactivationAt = updateData.lastDormantReactivationAt;
 
     console.log(`[Buyer Engine] Committing patch mutations to Sanity document: ${buyer._id}`);
     return tenantClient.patch(buyer._id).set(patchPayload).commit();

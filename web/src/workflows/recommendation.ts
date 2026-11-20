@@ -26,6 +26,8 @@ import { getAgentConfig, compileSystemPrompt } from "@/lib/sanity/getAgentConfig
 import { getOrCreateBuyer, updateBuyerProfile } from "@/lib/sanity/buyer";
 import { shadowExtractQualification, calculateDynamicLeadStatus } from "@/lib/qualification";
 import { cleanMarkdownStream, stripMarkdown, sendFormattedMessage } from "@/lib/telegram/format";
+import { start } from "workflow/api";
+import { followUpWorkflow } from "@/workflows/followup";
 import type { TenantConfig } from "@/types/tenant";
 import type { IntentResult } from "@/lib/ai/intent";
 
@@ -122,10 +124,9 @@ async function loadContextAndHistory(
   const tenantRedis = createTenantRedisClient(tenant);
   const groqFilter = `_type in ["product", "category", "faq"]`;
 
-  const [initialContext, mcpRes, rawHistory, cmsAgentConfig] =
+  const [initialContext, rawHistory, cmsAgentConfig] =
     await Promise.all([
       getCachedSchema(tenant),
-      createTenantMCPClient(tenant.id, groqFilter),
       getConversationHistory(tenantRedis, String(chatId), tenant).catch(() => []),
       getAgentConfig(tenant, "route-d"),
     ]);
@@ -168,16 +169,12 @@ async function loadContextAndHistory(
     "No products matched your parameters currently.";
 
   console.log(
-    `[Workflow Step 2][${tenant.companyName}] Context loaded — ${cleanHistory.length} history messages, MCP tools ready.`
+    `[Workflow Step 2][${tenant.companyName}] Context loaded — ${cleanHistory.length} history messages.`
   );
 
-  // NOTE: mcpRes.mcp is the MCP client handle. We return the tools object for Step 3.
-  // The mcp handle is passed to ensure close() is called in the step.
   return {
     activeSystemPrompt,
     llmMessages,
-    mcpTools: mcpRes.mcpTools,
-    mcpHandle: mcpRes.mcp,
     activeFallbackMessage,
   };
 }
@@ -190,8 +187,11 @@ async function streamAndDispatch(
   "use step";
 
   const { tenant, chatId } = payload;
-  const { activeSystemPrompt, llmMessages, mcpTools, mcpHandle, activeFallbackMessage } =
+  const { activeSystemPrompt, llmMessages, activeFallbackMessage } =
     context;
+
+  const groqFilter = `_type in ["product", "category", "faq"]`;
+  const mcpRes = await createTenantMCPClient(tenant.id, groqFilter);
 
   const streamAbortController = new AbortController();
   const streamDeadline = setTimeout(() => {
@@ -205,13 +205,13 @@ async function streamAndDispatch(
       model: gateway("google/gemini-2.5-flash"),
       system: activeSystemPrompt,
       messages: llmMessages,
-      tools: mcpTools,
+      tools: mcpRes.mcpTools,
       maxRetries: 3,
       abortSignal: streamAbortController.signal,
       stopWhen: ({ steps }: any) => steps.length >= 4,
       onFinish: () => {
         clearTimeout(streamDeadline);
-        mcpHandle.close().catch(() => { });
+        mcpRes.mcp.close().catch(() => { });
       },
     });
 
@@ -242,7 +242,7 @@ async function streamAndDispatch(
     return safeText;
   } catch (err: any) {
     clearTimeout(streamDeadline);
-    mcpHandle.close().catch(() => { });
+    mcpRes.mcp.close().catch(() => { });
     console.error(
       `[Workflow Step 3][${tenant.companyName}] Stream error:`,
       err.message
@@ -288,6 +288,40 @@ async function commitTelemetry(
         err.message
       )
     );
+
+  // 4b-2. Enqueue Follow-Up Subsystem if lead is qualified (Score >= 60)
+  if (score >= 60) {
+    const tenantId = tenant.id || tenant._id;
+    const activeLockKey = `fup:active:${tenantId}:${telegramId}`;
+    try {
+      const alreadyActive = await tenantRedis.get(activeLockKey);
+      if (!alreadyActive) {
+        console.log(
+          `[Workflow Step 4][${tenant.companyName}] Lead qualified (${score} pts). Enqueuing followUpWorkflow for ${telegramId}`
+        );
+        await start(followUpWorkflow, [
+          {
+            tenant,
+            chatId,
+            telegramId,
+            buyer: {
+              telegramId,
+              coreNeed: updatedProfile.coreNeed,
+              budgetRange: updatedProfile.budgetRange,
+              leadScore: score,
+              qualificationStage: stage,
+              preferredLanguage: intentResult.language || "en",
+            },
+          },
+        ]);
+      }
+    } catch (fupErr: any) {
+      console.warn(
+        `[Workflow Step 4][${tenant.companyName}] Follow-up launch skipped (non-fatal):`,
+        fupErr.message
+      );
+    }
+  }
 
   // 4c. Fetch the fully updated history for telemetry payload
   const updatedHistory = await getConversationHistory(
