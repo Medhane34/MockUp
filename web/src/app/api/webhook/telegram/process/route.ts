@@ -669,6 +669,8 @@ async function processUpdate(
                     if (existingBuyer?.lastStrategyUsed) {
                         await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
                     }
+                    // The expert has already been requested, so offering "Chat with an
+                    // Expert" again would be a dead end — only catalog and opt-out remain.
                     await sendFormattedMessage(
                         tenant.telegramBotToken,
                         chatId,
@@ -676,7 +678,12 @@ async function processUpdate(
                             ? `👤 የሽያጭ ባለሙያችን በቅርቡ ያገኝዎታል።\n\nለፈጣን እገዛ፦ ${tenant.supportHandle}`
                             : `👤 Connecting you with a human expert.\n\nA member of our team will reach out shortly. For immediate help: ${tenant.supportHandle}`,
                         null,
-                        helpKeyboard
+                        {
+                            inline_keyboard: [
+                                [{ text: isAmharic ? "🛍 ካታሎግ ይመልከቱ" : "🛍 View Catalog", callback_data: "cmd_catalog" }],
+                                [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                            ],
+                        }
                     );
                     return;
                 }

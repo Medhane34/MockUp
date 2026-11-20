@@ -656,3 +656,17 @@ https://nextjs.org/docs/messages/module-not-found
 
 
  GET / 200 in 79ms (next.js: 13ms, application-code: 66ms)
+⚠ ./Documents/Next.Js-Course /Aligoo-MockUp/web/tailwind.config.js:1:20
+Module not found: Can't resolve '@heroui/react'
+[31m[1m>[0m [90m1 |[0m [36mconst[0m { heroui } = require([32m"@heroui/react"[0m); [90m// Your HeroUI import[0m
+  [90m  |[0m                    [31m[1m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  [90m2 |[0m
+  [90m3 |[0m [90m/** @type {import('tailwindcss').Config} */[0m
+  [90m4 |[0m module.exports = {
+
+
+
+https://nextjs.org/docs/messages/module-not-found
+
+
+ GET /api/test/followup/live 400 in 30ms (next.js: 21ms, application-code: 9ms)
