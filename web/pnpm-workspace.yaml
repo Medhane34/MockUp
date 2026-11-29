@@ -1,3 +1,12 @@
-ignoredBuiltDependencies:
-  - sharp
-  - unrs-resolver
+# pnpm 11 build-script decisions (approve-builds).
+# All build scripts are intentionally skipped: the toolchain (Next/Turbopack)
+# and native binaries resolve from prebuilt packages, and this matches the
+# already-installed node_modules state.
+allowBuilds:
+  '@google/genai': false
+  '@swc/core': false
+  cbor-extract: false
+  esbuild: false
+  protobufjs: false
+  sharp: false
+  unrs-resolver: false

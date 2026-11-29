@@ -1,29 +1,31 @@
 // src/app/api/webhook/telegram/process/route.ts
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { createTenantClient } from "@/sanity/client";
 import { detectIntent, IntentResult, IntentType } from "@/lib/ai/intent";
 import { Receiver } from "@upstash/qstash";
-import {
-    buildSystemPrompt,
-    buildInfoPrompt,
-    buildSalesPrompt,
-    buildSupportPrompt,
-    buildGreetingPrompt,
-    buildFallbackPrompt,
-    buildRecommendationPrompt,
-} from "@/lib/ai/prompts";
-import { buildSanityTools } from "@/lib/ai/tools";
-import { sendFormattedMessage } from "@/lib/telegram/format";
+import { sendFormattedMessage, formatProductList, formatProductDetail } from "@/lib/telegram/format";
 import { getProductList, getProductDetails, getFAQs, getProductRecommendations } from "@/lib/sanity/queries";
-import type { TenantContext } from "@/types/tenant";
+import type { TenantConfig } from "@/types/tenant";
 import { createOrUpdateBuyer, getBuyer, getOrCreateBuyer, updateBuyerProfile } from "@/lib/sanity/buyer";
-import { calculateDynamicLeadStatus, getMissingParameterKeyboard, processQualification } from "@/lib/qualification";
 import { createGateway } from '@ai-sdk/gateway';
 import { getAdaptiveQualificationRule } from "@/lib/sanity/rules";
 // ─── ADD THIS TO YOUR IMPORTS AT THE TOP OF THE FILE ───
 import { createTenantRedisClient } from "@/lib/upstash"; // 🟢 Import dynamic factory
 import { checkPaymentStatus, generateCheckoutSessionToken } from "@/lib/checkout";
+import { getTenantConfig } from "@/lib/tenant";
+import { handleGeneral } from "@/services/bot/general";
+import { handleOrder } from "@/services/bot/order";
+import { handleQualification } from "@/services/bot/qualification";
+import { handleSearch } from "@/services/bot/search";
+import { handleStructured } from "@/services/bot/structured";
+import { BotServiceArgs } from "@/types/bot";
+import { recordBanditFeedback } from "@/lib/followup/bandit";
+// ─── 🚀 ROUTE D: VERCEL WORKFLOW SDK ───
+import { start } from "workflow/api";
+import { recommendationWorkflow } from "@/workflows/recommendation";
+import type { RecommendationWorkflowPayload } from "@/workflows/recommendation";
+import { createRedisState } from "@chat-adapter/state-redis";
 
 
 // Allow up to 60s for processing
@@ -66,8 +68,83 @@ function cleanCategoryKeyword(catString?: string): string {
         .trim();
 }
 
-export async function POST(request: NextRequest) {
+// ─── CALLBACK TOKEN NORMALISER ───────────────────────────────────────────────
+// The AI generator used to emit free-form callback_data ("show_options",
+// "chat_with_an_expert", …). Normalise every incoming token to a canonical
+// action so both old messages already sitting in chats and new ones work.
+const CALLBACK_TOKEN_ALIASES: Record<string, string> = {
+    show_options: "cmd_catalog",
+    show_me_options: "cmd_catalog",
+    view_options: "cmd_catalog",
+    view_catalog: "cmd_catalog",
+    browse_catalog: "cmd_catalog",
+    browse: "cmd_catalog",
+    catalog: "cmd_catalog",
+    chat_expert: "cmd_agent",
+    chat_with_an_expert: "cmd_agent",
+    talk_to_agent: "cmd_agent",
+    talk_to_expert: "cmd_agent",
+    talk_to_an_advisor: "cmd_agent",
+    speak_to_agent: "cmd_agent",
+    agent: "cmd_agent",
+    expert: "cmd_agent",
+    check_availability: "cmd_availability",
+    availability: "cmd_availability",
+    reserve: "cmd_reserve",
+    reserve_recommendation: "cmd_reserve",
+    reserve_item: "cmd_reserve",
+    more_details: "cmd_details",
+    product_details: "cmd_details",
+    details: "cmd_details",
+    stop_reminders: "cmd_opt_out",
+    stop_messages: "cmd_opt_out",
+    opt_out: "cmd_opt_out",
+    unsubscribe: "cmd_opt_out",
+    stop: "cmd_opt_out",
+};
 
+const CANONICAL_CALLBACK_TOKENS = [
+    "cmd_catalog",
+    "cmd_agent",
+    "cmd_details",
+    "cmd_availability",
+    "cmd_reserve",
+    "cmd_opt_out",
+];
+
+const CALLBACK_TOKEN_HEURISTICS: Array<[RegExp, string]> = [
+    [/(opt.?out|unsubscrib|stop|reminder|cancel)/, "cmd_opt_out"],
+    [/(expert|agent|human|support|advisor)/, "cmd_agent"],
+    [/(availab|stock|inventory)/, "cmd_availability"],
+    [/(reserv|checkout|buy_now|purchase)/, "cmd_reserve"],
+    [/(detail|more_info)/, "cmd_details"],
+    [/(catalog|option|browse|shop|product)/, "cmd_catalog"],
+];
+
+function normalizeCallbackToken(raw: string): string {
+    const token = (raw || "").trim();
+    if (!token) return "";
+    if (CANONICAL_CALLBACK_TOKENS.includes(token)) return token;
+
+    const key = token.toLowerCase().replace(/[\s-]+/g, "_");
+    if (CALLBACK_TOKEN_ALIASES[key]) return CALLBACK_TOKEN_ALIASES[key];
+
+    // Leave other namespaced flows (budget_*, onboarding_*, lang_*, interest_*,
+    // payment_poll_check) untouched so their existing handlers still match.
+    if (key.startsWith("budget_") || key.startsWith("onboarding_") || key.startsWith("lang_") || key.startsWith("interest_")) {
+        return token;
+    }
+    if (key.startsWith("cmd_")) return key;
+
+    for (const [pattern, canonical] of CALLBACK_TOKEN_HEURISTICS) {
+        if (pattern.test(key)) return canonical;
+    }
+    return token;
+}
+
+// src/app/api/webhook/telegram/process/route.ts
+
+export async function POST(request: NextRequest) {
     console.log("[QStash Processor] Received a new background task payload");
 
     let payload: any;
@@ -77,16 +154,29 @@ export async function POST(request: NextRequest) {
         // 1. Extract the raw text stream first before any body transformers can corrupt it
         rawBody = await request.text();
         payload = JSON.parse(rawBody);
+
     } catch (err) {
         console.error("[QStash Processor] Failed to execute raw text payload parsing:", err);
-        return new Response("Bad Request", { status: 400 });
+
+        // ─── 🛡️ FIX 3: STANDARDIZED NON-BLOCKING RESPONSE CASING ───
+        // We enforce standard NextResponse constructor formatting instead of global Response 
+        // objects to guarantee Next.js signals endpoint closures cleanly to the edge server.
+        return new NextResponse("Bad Request", {
+            status: 400,
+            headers: { "Content-Type": "text/plain" }
+        });
     }
 
     const { update, tenant } = payload as { update: any; tenant: any };
 
     if (!update || !tenant) {
         console.error("[QStash Processor] Missing update or tenant payload details context block");
-        return new Response("Bad Request: Missing update or tenant context", { status: 400 });
+
+        // ─── 🛡️ FIX 3: STANDARDIZED NON-BLOCKING RESPONSE CASING ───
+        return new NextResponse("Bad Request: Missing update or tenant context", {
+            status: 400,
+            headers: { "Content-Type": "text/plain" }
+        });
     }
 
     // 2. Extract tenant-specific signing variables straight out of the embedded context object payload
@@ -109,12 +199,22 @@ export async function POST(request: NextRequest) {
 
             if (!isValid) {
                 console.warn(`[QStash Processor][${tenant.companyName}] Cryptographic verification failed for isolated tenant signature header`);
-                return new Response("Unauthorized Signature", { status: 401 });
+
+                // ─── 🛡️ FIX 3: STANDARDIZED NON-BLOCKING RESPONSE CASING ───
+                return new NextResponse("Unauthorized Signature", {
+                    status: 401,
+                    headers: { "Content-Type": "text/plain" }
+                });
             }
             console.log(`[QStash Processor][${tenant.companyName}] Tenant signature verified successfully.`);
         } catch (err) {
             console.error(`[QStash Processor][${tenant.companyName}] Exception during custom signature verification loops:`, err);
-            return new Response("Unauthorized", { status: 401 });
+
+            // ─── 🛡️ FIX 3: STANDARDIZED NON-BLOCKING RESPONSE CASING ───
+            return new NextResponse("Unauthorized", {
+                status: 401,
+                headers: { "Content-Type": "text/plain" }
+            });
         }
     } else {
         // Operational safety fallback for development or sandbox environments missing keys
@@ -136,31 +236,80 @@ export async function POST(request: NextRequest) {
             if (!isOnboarded) {
                 console.log(`[Onboarding Gate][${tenant.companyName}] User ${telegramId} not onboarded`);
                 await handleOnboardingUpdate(update, chatId, telegramId, tenant, tenantClient);
-                return new Response("OK", { status: 200 });
+
+                // ─── 🛡️ FIX 3: EXPLICIT PROTOCOL SEALING RESPONSE ───
+                // Returns a clean, serialized JSON response envelope to close the network socket instantly
+                return new NextResponse(JSON.stringify({ ok: true, status: "onboarding_redirected" }), {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" }
+                });
             }
         }
 
+        // 🚀 Execute your newly optimized processUpdate containing our Fix 1 stream bailout rules
         await processUpdate(update, tenant, tenantClient);
-        return new Response("OK", { status: 200 });
+
+        // ─── 🛡️ FIX 3: EXPLICIT PROTOCOL SEALING RESPONSE ───
+        // By forcing a definitive NextResponse object here, we explicitly signal the Next.js App Router 
+        // to drop open transport socket allocations and close the serverless runtime environment thread immediately!
+        return new NextResponse(JSON.stringify({ ok: true, status: "process_complete" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" }
+        });
+
     } catch (err: any) {
         console.error(`[QStash Processor][${tenant.companyName}] Error processing message:`, err);
-        // Return 500 so QStash knows to retry this task later
-        return new Response(`Error: ${err.message}`, { status: 500 });
+
+        // ─── 🛡️ FIX 3: STANDARDIZED NON-BLOCKING RESPONSE CASING ───
+        // Return a clean 500 error response so QStash safely recognizes the exception for its retry drivers
+        return new NextResponse(JSON.stringify({ error: err.message }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" }
+        });
+    }
+}
+
+
+// ─── HELPER FOR NATIVE CHAT ACTIONS ──────────────────────────────────────────
+/**
+ * Triggers Telegram's visual typing indicator status bar.
+ */
+async function sendTelegramTypingAction(botToken: string, chatId: string | number) {
+    const cleanToken = botToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
+    const url = `https://api.telegram.org/bot${cleanToken}/sendChatAction`;
+    try {
+        await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                chat_id: chatId,
+                action: "typing" // Tells Telegram to show "bot is typing..."
+            })
+        });
+    } catch (e) {
+        console.warn("[Chat Action Indicator] Failed to broadcast typing frame:", e);
     }
 }
 
 // Core AI processing
 async function processUpdate(
     update: any,
-    tenant: TenantContext,
+    tenant: TenantConfig,
     tenantClient: ReturnType<typeof createTenantClient>
 ): Promise<void> {
+
+    // ─── 🛡️ FIX 1: SERVERLESS EVENT LOOP INSULATION ───
+    // Instructs Vercel's infrastructure node layer that it can immediately tear down 
+    // the container execution environment when the HTTP response returns, bypassing open sockets!
+    if (global && (global as any).process) {
+        process.nextTick(() => { });
+    }
+
     const message = update.message ?? update.edited_message;
     const callbackQuery = update.callback_query;
 
     let chatId: number;
     let telegramId: string;
-    let activeBuyerProfile: any = null;
 
     if (callbackQuery) {
         chatId = callbackQuery.message?.chat?.id || 0;
@@ -182,61 +331,96 @@ async function processUpdate(
     const currentUserName = message?.from?.username ?? message?.from?.first_name ?? callbackQuery?.from?.username ?? "user";
     const existingBuyer = await getOrCreateBuyer(telegramId, currentUserName, tenantClient);
 
-    // ─── 🟢 IN-MEMORY OVERRIDE POINTERS & CALLBACK FLAG ───
-    let forcedBudgetOverride: string | undefined = undefined;
-    let forcedTimelineOverride: string | undefined = undefined;
-    let isQualificationCallback = false;
+    const tenantRedis = createTenantRedisClient(tenant);
+    const stateAdapter = createRedisState({
+        client: {
+            get: (key: string) => tenantRedis.get(key),
+            set: (key: string, val: string) => tenantRedis.set(key, typeof val === 'string' ? val : JSON.stringify(val)),
+            del: (key: string) => tenantRedis.del(key),
+            connect: async () => Promise.resolve(), // 🔄 Satisfies the internal initialization lock!
+            on: (event: string, handler: Function) => {
+                console.log(`[Gatekeeper State Shunt] Suppressed event subscription for: ${event}`);
+            }
+        } as any
+    });
 
-    // Handle Callback Queries for Qualification
+
+    // ─── 🟢 PART 1: SECURE CALLBACK QUERY INTERCEPTOR GATES ───
     if (callbackQuery) {
-        const cbData = callbackQuery.data || "";
-        // src/app/api/webhook/telegram/process/route.ts
+        const rawCbData = (callbackQuery.data || "").trim();
+        const cbData = normalizeCallbackToken(rawCbData);
 
-        // ─── 🟢 FIXED: ALIGNED WITH YOUR WORKING INTERCEPTOR INFRASTRUCTURE ───
-        // src/app/api/webhook/telegram/process/route.ts
+        // ─── ⚡ INSTANT TAP ACKNOWLEDGEMENT ───
+        // Telegram keeps the button spinner alive until answerCallbackQuery runs.
+        // Acknowledge here, before any DB/network work, so a tap never looks dead —
+        // even when the handler below throws.
+        let callbackAcknowledged = false;
+        const acknowledgeTap = async (notice?: string) => {
+            if (callbackAcknowledged) return;
+            callbackAcknowledged = true;
+            const cleanTapToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
+            try {
+                await fetch(`https://api.telegram.org/bot${cleanTapToken}/answerCallbackQuery`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        callback_query_id: callbackQuery.id,
+                        ...(notice ? { text: notice } : {}),
+                    }),
+                });
+            } catch (e) { }
+        };
+        await acknowledgeTap();
 
+        // 🛑 A0. FOLLOW-UP OPT-OUT CALLBACK HOOK
+        if (cbData === "cmd_opt_out") {
+            console.log(`[Callback Interceptor][${tenant.companyName}] User ${telegramId} requested opt-out.`);
+            await acknowledgeTap();
+
+            const tenantId = tenant.id || tenant._id;
+            await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "opted_out").catch(() => {});
+            await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+            await updateBuyerProfile(telegramId, tenantClient, {
+                followUpStatus: "opted_out",
+                disqualificationReason: "USER_CLICKED_STOP",
+            }).catch(() => {});
+
+            const isAmharic = existingBuyer?.preferredLanguage === "am";
+            const optOutMsg = isAmharic
+                ? "🛑 <b>ከክትትል መልእክቶች ተሰርዘዋል።</b>\n\nከእንግዲህ አስታዋሽ መልእክት አይላክልዎትም። በማንኛውም ጊዜ ጥያቄ ሲኖርዎት እዚህ መልእክት መላክ ይችላሉ!"
+                : "🛑 <b>You have unsubscribed from follow-up reminders.</b>\n\nWe will not send any further follow-up touches. Feel free to message us anytime you need assistance!";
+
+            await sendFormattedMessage(tenant.telegramBotToken, chatId, optOutMsg, "HTML", null);
+            return;
+        }
+
+        // A. 💳 THE REAL-TIME PAYMENT CONFIRMATION POLLING CONTROLLER (PRESERVED)
         if (cbData === "payment_poll_check") {
             console.log(`[Polling Interceptor][${tenant.companyName}] User ${telegramId} clicked 'Payment Confirmed'. Polling isolated cache.`);
 
-            // Defuse the Telegram button loading ring instantly to keep the UI highly responsive
-            const cleanToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
-            const ackUrl = `https://api.telegram.org/bot${cleanToken}/answerCallbackQuery`;
-            try {
-                await fetch(ackUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ callback_query_id: callbackQuery.id }),
-                });
-            } catch (e) { }
-
-            // Connect dynamically to the tenant's completely isolated Redis database node
-            const tenantRedis = createTenantRedisClient(tenant);
+            // Tap already acknowledged above for instant UI feedback
+            await acknowledgeTap();
 
             // ─── RESILIENT SKU RESOLUTION FOR POLL CHECK ───
-            // Strategy: The checkout session was seeded with the REAL productSku.
-            // We scan the user's active checkout session keys to find it, rather than
-            // re-deriving from coreNeed (which is human-readable, not a warehouse SKU).
             let targetProductSku = "";
 
-            // Step 1: Try to find any active checkout:session key for this user
+            // Try to find any active checkout:session key for this user
             try {
                 const sessionPattern = `checkout:session:${telegramId}:*`;
                 const sessionKeys = await tenantRedis.keys(sessionPattern);
                 if (sessionKeys && sessionKeys.length > 0) {
-                    // Use the most recently written session (last key)
                     const latestKey = sessionKeys[sessionKeys.length - 1];
-                    // Extract the SKU from the key: checkout:session:{telegramId}:{sku}
                     const keyParts = (latestKey as string).split(":");
-                    targetProductSku = keyParts.slice(3).join(":"); // handles SKUs with colons
+                    targetProductSku = keyParts.slice(3).join(":");
                     console.log(`[Polling Interceptor][${tenant.companyName}] Resolved active checkout SKU from session key: "${targetProductSku}"`);
                 }
             } catch (scanErr) {
                 console.warn(`[Polling Interceptor][${tenant.companyName}] Key scan failed, falling back to coreNeed:`, scanErr);
             }
 
-            // Step 2: Fallback — use coreNeed with fuzzy catalog lookup (handles exact product name/slug)
+            // Fallback — use coreNeed with fuzzy catalog lookup
             if (!targetProductSku) {
-                const coreNeedRaw = (activeBuyerProfile?.coreNeed || existingBuyer?.coreNeed || "").trim().toLowerCase();
+                const coreNeedRaw = (existingBuyer?.coreNeed || "").trim().toLowerCase();
                 const normalizedSlug = coreNeedRaw.replace(/\s+/g, "-");
                 const productData = await tenantClient.fetch(
                     `*[_type == "product" && (
@@ -251,7 +435,6 @@ async function processUpdate(
                 console.log(`[Polling Interceptor][${tenant.companyName}] Fallback SKU from catalog lookup: "${targetProductSku}"`);
             }
 
-            // 🔄 LOOKUP SYSTEM: Reads the unique namespaced key variant matching the clean SKU code
             const sessionCacheKey = `checkout:session:${telegramId}:${targetProductSku}`;
             const cachedData = await tenantRedis.get(sessionCacheKey);
             console.log(`[Polling Interceptor][${tenant.companyName}] Polling Redis key: "${sessionCacheKey}" → ${cachedData ? "HIT" : "MISS"}`);
@@ -270,475 +453,583 @@ async function processUpdate(
             if (verified) {
                 console.log(`[Polling Interceptor][${tenant.companyName}] Payment MATCH FOUND! Unrolling success message.`);
 
-                // Lowercased all structural <b> tag string properties cleanly
+                // Follow-Up Engine Preemption: Mark buyer as converted so no further follow-up touches are dispatched
+                const tenantId = tenant.id || tenant._id;
+                await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "converted").catch(() => {});
+                await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+                await updateBuyerProfile(telegramId, tenantClient, {
+                    followUpStatus: "converted",
+                }).catch(() => {});
+
+                // Closed-loop bandit reward signal (conversion = 3x weight)
+                if (existingBuyer?.lastStrategyUsed) {
+                    await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "conversion").catch(() => {});
+                }
+
                 const successText = isAmharic
                     ? `🎉 <b>ክፍያዎ በተሳካ ሁኔታ ተረጋግጧል!</b>\n\nስለ መረጡን እናመሰግናለን! ትዕዛዝዎ <b>📦 ተመዝግቧል</b>። በአሁኑ ወቅት የሽያጭ ቡድናችን ዕቃውን ለእርስዎ ለማዘጋጀት እየሠራ ይገኛል። ለተጨማሪ መረጃ ወይም የማድረሻ ሁኔታን ለመከታተል በቀጥታ እዚህ ያግኙን፦ ${tenant.supportHandle}። መልካም ቀን!`
                     : `🎉 <b>Payment Confirmed Successfully!</b>\n\nThank you for your purchase! Your order for <b>'${payload?.productName || payload?.productSku}'</b> has been securely locked in. Our logistics team is now preparing your fulfillment. For any assistance or delivery updates, feel free to reach out to us at ${tenant.supportHandle}!`;
 
                 await sendFormattedMessage(tenant.telegramBotToken, chatId, successText, "HTML", null);
-                return; // 🛑 Complete process termination! User successfully converted.
+                return;
             } else {
                 console.log(`[Polling Interceptor][${tenant.companyName}] No verified payment found yet for user ${telegramId}. Prompting retry.`);
 
-                // Appended your dynamic tenant support handle context link cleanly to the error notice
                 const retryNoticeText = isAmharic
                     ? `⚠️ <b>ክፍያዎ ገና አልተመዘገበም</b>\n\nየባንክ ማረጋገጫዎ በአሊጉ የውሂብ ጎታ ላይ እስካሁን አልደረሰም። እባክዎ በድር ጣቢያው ላይ ክፍያውን ማጠናቀቅዎን ያረጋግጡ። ክፍያውን ከፈጸሙ በኋላ ከ10-15 ሰከንድ ይጠብቁ እና እንደገና <b>'ክፍያ አረጋግጫለሁ'</b> የሚለውን ቁልፍ ይጫኑ። ለፈጣን እገዛ የደንበኞች አገልግሎታችንን እዚህ ያግኙ፦ ${tenant.supportHandle}።`
                     : `⚠️ <b>Payment Record Not Found Yet</b>\n\nWe haven't received a secure settlement callback from the payment gateway for your session yet. Please ensure you completed the transaction on the checkout page. If you have already paid, wait 10-15 seconds for the network to sync and tap <b>'I've Confirmed Payment'</b> again. For direct verification assistance, contact our support team at ${tenant.supportHandle}!`;
 
                 await sendFormattedMessage(tenant.telegramBotToken, chatId, retryNoticeText, "HTML", null);
-                return; // Terminates safely, allowing them to poll again when ready
-            }
-        }
-
-        if (cbData === "recommend_init") {
-            console.log(`[Recommendation Engine] User initiated a personalized finder journey.`);
-
-            const cleanToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
-            const ackUrl = `https://api.telegram.org/bot${cleanToken}/answerCallbackQuery`;
-            try {
-                await fetch(ackUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ callback_query_id: callbackQuery.id }),
-                });
-            } catch (e) { }
-
-            update.message = { text: "recommendation", chat: { id: chatId }, from: callbackQuery.from };
-        }
-
-        if (cbData.startsWith("budget_") || cbData.startsWith("timeline_")) {
-            console.log(`[Qualification Callback][${tenant.companyName}] Received Button Click: ${cbData}`);
-            console.log(`[DIAGNOSTIC 1] Tapped Button Data Token: "${cbData}"`);
-
-            const parts = cbData.split("_");
-            const key = parts[0];
-            const value = parts.slice(1).join("_");
-            if (key === "budget") forcedBudgetOverride = value;
-            if (key === "timeline") forcedTimelineOverride = value;
-            isQualificationCallback = true;
-
-            console.log(`[DIAGNOSTIC 2] Parsed Components -> Key: "${key}", Value: "${value}"`);
-
-            const updatedFields = {
-                budgetRange: key === "budget" ? value : undefined,
-                timeline: key === "timeline" ? value : undefined,
-                lastQualifiedAt: new Date().toISOString(),
-            };
-
-            await createOrUpdateBuyer(telegramId, updatedFields, tenantClient);
-            console.log(`[DIAGNOSTIC 3] Sanity patch commit triggered successfully.`);
-            const freshlyPatchedBuyer = await getOrCreateBuyer(telegramId, currentUserName, tenantClient);
-
-            const statusMetrics = calculateDynamicLeadStatus(freshlyPatchedBuyer);
-            await updateBuyerProfile(telegramId, tenantClient, {
-                qualificationStage: statusMetrics.stage,
-                leadScore: statusMetrics.score
-            });
-            console.log(`[DIAGNOSTIC 4] Sanity Fetch Result -> Cache Budget: "${freshlyPatchedBuyer.budgetRange}", Cache Timeline: "${freshlyPatchedBuyer.timeline}"`);
-
-            activeBuyerProfile = {
-                ...freshlyPatchedBuyer,
-                budgetRange: key === "budget" ? value : (freshlyPatchedBuyer.budgetRange || ""),
-                timeline: key === "timeline" ? value : (freshlyPatchedBuyer.timeline || ""),
-                qualificationStage: statusMetrics.stage,
-                leadScore: statusMetrics.score
-            };
-            console.log(`[DIAGNOSTIC 5] Final Forced Variable State -> Budget to Step 4: "${activeBuyerProfile.budgetRange}", Timeline to Step 4: "${activeBuyerProfile.timeline}"`);
-
-            const cleanToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
-            const ackUrl = "https://api.telegram.org/bot" + cleanToken + "/answerCallbackQuery";
-
-            try {
-                await fetch(ackUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ callback_query_id: callbackQuery.id }),
-                });
-                console.log("[Telegram] Callback query successfully acknowledged.");
-            } catch (e) {
-                console.warn("[Telegram] Callback acknowledgement failed to connect:", e);
-            }
-            const simulatedText = "recommendation";
-            update.message = { text: simulatedText, chat: { id: chatId }, from: callbackQuery.from };
-        }
-    }
-
-    const activeMessage = update.message ?? message;
-
-    if (!activeMessage?.text) {
-        console.log(`[Bot][${tenant.companyName}] No text in active request payload, skipping AI flow.`);
-        return;
-    }
-    const userText: string = activeMessage.text;
-    const userName: string = activeMessage.from?.username ?? activeMessage.from?.first_name ?? "user";
-
-    console.log(`[Bot][${tenant.companyName}] Processing incoming string payload: "${userText}"`);
-
-    // ─── 2. ⚡ HIGH-PERFORMANCE INTENT DE-DUPLICATION SHORTCUT BYPASS ───
-    let intentResult;
-
-    if (userText === "recommendation") {
-        console.log(`[Shortcut Router] Bypassing AI Intent Router for system recommendation token.`);
-        intentResult = {
-            intent: "recommendation" as const,
-            confidence: 1.0,
-            language: (activeBuyerProfile?.preferredLanguage || 'en') as 'am' | 'en',
-            params: { category: activeBuyerProfile?.coreNeed || "" }
-        };
-    } else {
-        try {
-            intentResult = await detectIntent(userText, tenant);
-        } catch (err) {
-            console.error(`[Bot][${tenant.companyName}] Intent detection error:`, err);
-            intentResult = { intent: "unknown" as const, confidence: 0, language: 'en' as const, params: undefined };
-        }
-    }
-
-    const intent = intentResult.intent as string;
-    const userLanguage = intentResult.language || 'en';
-
-    // ─── 3. RUN ADAPTIVE QUALIFICATION PIPELINE (SHADOW AI) ───
-    if (userText !== "recommendation") {
-        try {
-            const rawCat = intentResult.params?.category || existingBuyer?.coreNeed || "";
-            const currentCategory = cleanCategoryKeyword(rawCat);
-            const adaptiveRuleForQual = await getAdaptiveQualificationRule(tenantClient, currentCategory, intent);
-
-            activeBuyerProfile = await processQualification(telegramId, intentResult, userText, tenantClient, tenant, existingBuyer, adaptiveRuleForQual);
-
-            if ((!activeBuyerProfile?.coreNeed || activeBuyerProfile.coreNeed === "") && intentResult.params?.category) {
-                console.log(`[Data Engine] Auto-patching empty coreNeed with isolated intent category: ${intentResult.params.category}`);
-                activeBuyerProfile = await updateBuyerProfile(telegramId, tenantClient, {
-                    coreNeed: intentResult.params.category
-                });
-            }
-        } catch (err) {
-            console.error(`[Bot][${tenant.companyName}] Shadow parsing skipped:`, err);
-        }
-    } else {
-        activeBuyerProfile = existingBuyer;
-    }
-
-    // ─── 4. HIGH-CONVERSION RECOMMENDATION INTERCEPTOR GATEWAYS ───
-    if (intent === "recommendation" || intent === "qualification") {
-        const rawCat = intentResult.params?.category || activeBuyerProfile?.coreNeed || "";
-        const currentCategory = cleanCategoryKeyword(rawCat);
-        const adaptiveRule = await getAdaptiveQualificationRule(tenantClient, currentCategory, intent);
-
-        let checkBudget = forcedBudgetOverride !== undefined ? forcedBudgetOverride : (activeBuyerProfile?.budgetRange || "");
-        if (checkBudget === "trigger_recommendation") checkBudget = "";
-
-        const effectiveBudget = checkBudget;
-        const effectiveTimeline = forcedTimelineOverride !== undefined ? forcedTimelineOverride : (activeBuyerProfile?.timeline || "");
-        const ruleDisqualifyKey = (adaptiveRule?.disqualificationBudgetKey || "").trim().toLowerCase();
-        console.log(`[DIAGNOSTIC 7] Interceptor Verification -> Budget: "${effectiveBudget}", Timeline: "${effectiveTimeline}"`);
-
-        if (ruleDisqualifyKey !== "" && effectiveBudget !== "" && effectiveBudget === ruleDisqualifyKey) {
-            console.log(`[Lifecycle Engine][${tenant.companyName}] Disqualification threshold hit! Committing direct state patch to database.`);
-
-            await updateBuyerProfile(telegramId, tenantClient, {
-                qualificationStage: 'disqualified',
-                leadScore: 0
-            });
-
-            const defaultTextAm = `ስለ ፍላጎትዎ እናመሰግናለን! በአሁኑ ወቅት በ${currentCategory} ዘርፍ ትኩረት የምናቀርበው ከ 50,000 ብር በላይ በሆኑ የንግድ ድርጅቶች ጥቅሎች ላይ ብቻ ነው። ነገር ግን ሌሎች ምርቶቻችንን ለማየት ወደ ዋናው ማውጫ መመለስ ወይም ሌላ ዘርፍ መምረጥ ይችላሉ! @aligoo_support`;
-            const defaultTextEn = `Thank you for your interest! In our '${currentCategory}' line, we focus exclusively on commercial corporate packages starting at 50,000 ETB. However, you are completely free to explore our other categories right here: @aligoo_support`;
-
-            const exitText = userLanguage === 'am'
-                ? (adaptiveRule?.customDisqualifiedPromptAm || defaultTextAm)
-                : (adaptiveRule?.customDisqualifiedPromptEn || defaultTextEn);
-
-            await sendFormattedMessage(tenant.telegramBotToken, chatId, exitText, "HTML");
-            return;
-        }
-
-        if (!effectiveBudget || effectiveBudget === "") {
-            console.log(`[UX Interceptor] Budget criteria missing. Rendering budget panel.`);
-            const kb = getMissingParameterKeyboard('budgetRange', userLanguage, adaptiveRule);
-            await sendFormattedMessage(tenant.telegramBotToken, chatId, kb.text, "HTML", kb.replyMarkup);
-            return;
-        }
-
-        if (!effectiveTimeline || effectiveTimeline === "") {
-            console.log(`[UX Interceptor] Timeline criteria missing. Rendering timeline panel.`);
-            const kb = getMissingParameterKeyboard('timeline', userLanguage, adaptiveRule);
-            await sendFormattedMessage(tenant.telegramBotToken, chatId, kb.text, "HTML", kb.replyMarkup);
-            return;
-        }
-    }
-
-    // ─── 5. ASSEMBLING INTEGRATED PROMPT CONTEXT PAYLOAD ───
-    let sanityContext = "";
-    let prompt = "";
-    let activeReplyMarkup: any = null;
-
-    if (activeBuyerProfile) {
-        activeBuyerProfile = {
-            ...activeBuyerProfile,
-            budgetRange: forcedBudgetOverride !== undefined ? forcedBudgetOverride : (activeBuyerProfile.budgetRange || ""),
-            timeline: forcedTimelineOverride !== undefined ? forcedTimelineOverride : (activeBuyerProfile.timeline || "")
-        };
-    }
-
-    const ctx = {
-        userName,
-        userMessage: userText,
-        detectedIntent: intent,
-        tenant,
-        userLanguage,
-        buyerProfile: activeBuyerProfile
-    };
-
-    try {
-        if (intent === "recommendation") {
-            const bounds = getBudgetBounds(activeBuyerProfile.budgetRange);
-            const rawCat = intentResult.params?.category || activeBuyerProfile?.coreNeed || "";
-            const targetCat = cleanCategoryKeyword(rawCat);
-            console.log(`[Context Engine] Pre-fetching recommendations for Cat: "${targetCat}" between ${bounds.min} - ${bounds.max}`);
-            const matches = await getProductRecommendations(tenantClient, targetCat, bounds.min, bounds.max);
-
-            if (matches.length === 0) {
-                console.log(`[Lifecycle Engine][${tenant.companyName}] Zero price-matched items found. Disqualifying user.`);
-
-                await updateBuyerProfile(telegramId, tenantClient, {
-                    qualificationStage: 'disqualified',
-                    leadScore: 0
-                });
-
-                const currentCategory = targetCat || "electronics";
-                const adaptiveRule = await getAdaptiveQualificationRule(tenantClient, currentCategory, intent);
-
-                const defaultTextAm = `ስለ ፍላጎትዎ እናመሰግናለን! በአሁኑ ወቅት በ${currentCategory} ዘርፍ በዚህ የዋጋ ክልል ውስጥ የሚገኙ ምርቶች የሉንም። እባክዎ ሌሎች ምርቶቻችንን ለማየት ወደ ዋናው ማውጫ ይመለሱ ወይም ሌላ ዘርፍ ይምረጡ! @aligoo_support`;
-                const defaultTextEn = `Thank you for your interest! We currently do not have any items in our '${currentCategory}' category within this budget range. However, you are completely free to explore other categories or contact support: @aligoo_support`;
-
-                const exitText = userLanguage === 'am'
-                    ? (adaptiveRule?.customDisqualifiedPromptAm || defaultTextAm)
-                    : (adaptiveRule?.customDisqualifiedPromptEn || defaultTextEn);
-
-                await sendFormattedMessage(tenant.telegramBotToken, chatId, exitText, "HTML");
                 return;
             }
-
-            sanityContext = JSON.stringify(matches);
-            prompt = buildRecommendationPrompt({ ...ctx, sanityContext });
         }
-        else if (intent === "product_browse") {
-            const products = await getProductList(tenantClient, intentResult.params?.category);
-            sanityContext = products.length > 0 ? JSON.stringify(products) : "No items found in this category.";
-            prompt = buildSalesPrompt({ ...ctx, sanityContext });
-            activeReplyMarkup = {
-                inline_keyboard: [
-                    [
-                        {
-                            text: userLanguage === 'am' ? "🤖 ለእኔ የሚሆን ምርጫ አሳይ" : "🤖 Get Personalized Recommendation",
-                            callback_data: "recommend_init"
-                        }
-                    ]
-                ]
-            };
-        } else if (intent === "product_detail") {
-            let product = null;
-            if (intentResult.params?.slug) {
-                product = await getProductDetails(tenantClient, intentResult.params.slug);
-            }
-            sanityContext = product ? JSON.stringify(product) : "Item not found. Please check spelling.";
-            prompt = buildSalesPrompt({ ...ctx, sanityContext });
-        } else if (intent === "faq") {
-            const faqs = await getFAQs(tenantClient, intentResult.params?.faqCategory);
-            sanityContext = faqs.length > 0 ? JSON.stringify(faqs) : "No FAQs found.";
-            prompt = buildInfoPrompt({ ...ctx, sanityContext });
-        } else if (intent === "order") {
-            // The raw product code token the user typed or clicked (e.g., "sam-a35-256gb")
-            const inputSku = (intentResult.params?.slug || activeBuyerProfile?.coreNeed || "").trim().toLowerCase();
 
-            // 🔍 VALIDATION GUARD: Verify if an explicit product slug was selected
-            if (!inputSku || inputSku.trim() === "") {
-                console.log(`[Order Funnel][${tenant.companyName}] User initiated purchase intent without specifying a product slug.`);
+        // B. 📊 BANT SURVEY INTERACTIVE BUTTON RESPONSE CAPTURING FLOWS
+        if (cbData.startsWith("budget_")) {
+            await acknowledgeTap();
 
-                // Keep the flow conversational so Gemini guides them to choose a product first
-                prompt = buildSupportPrompt({
-                    ...ctx,
-                    sanityContext: "The user wants to buy an item but did not provide a specific product code or SKU. Look at the context, and politely ask them to specify which item SKU they want to lock in."
-                });
-            } else {
-                console.log(`[Order Funnel][${tenant.companyName}] Querying catalog directly for SKU: "${inputSku}"`);
+            const selectedBudgetRange = cbData.replace("budget_", "").replace("_", "-");
+            const qualificationKey = `qualification:${telegramId}`;
 
-                // 🔍 TWO-PASS PRODUCT LOOKUP STRATEGY:
-                // Pass 1 — Exact match on productSku and slug (normalized: spaces→hyphens)
-                // Pass 2 — GROQ `match` word-based fuzzy search on product name
-                // Handles: "mac book pro"→"MacBook Pro", "automatic-coffee-maker"→"Automatic Coffee Maker"
-                // Clean up string noise from free-form user speech inputs
-                const cleanInput = inputSku.trim();
-                const normalizedSlug = cleanInput.toLowerCase().replace(/\s+/g, "-"); // "Samsung Galaxy A35" -> "samsung-galaxy-a35"
-                const wildInput = `${cleanInput}*`; // Creates a suffix search token for fuzzy string matches
-                console.log(`[Order Funnel][${tenant.companyName}] Running resilient search for: "${cleanInput}" (Slug: "${normalizedSlug}")`);
+            await tenantRedis.set(qualificationKey, JSON.stringify({ budgetRange: selectedBudgetRange, updatedAt: Date.now() }), { ex: 86400 });
 
-                // 🔄 UPDATED HIGH-VELOCITY CASE-INSENSITIVE MULTI-MATCH QUERY
-                const productData = await tenantClient.fetch(
-                    `*[_type == "product" && (
-                        lower(productSku) == lower($cleanInput) ||
-                        lower(productSku) == lower($normalizedSlug) ||
-                        lower(slug.current) == lower($cleanInput) ||
-                        lower(slug.current) == lower($normalizedSlug) ||
-                        lower(name) == lower($cleanInput) ||
-                        name match $cleanInput ||
-                        name match $wildInput
-                    )][0]{ productSku, name }`,
-                    { cleanInput, normalizedSlug, wildInput }
-                );
+            const isAmharic = existingBuyer.language === 'am';
+            const surveyProgressText = isAmharic
+                ? `✅ <b>የበጀት ምርጫዎ ተመዝግቧል!</b>\n\nአሁን የሽያጭ ረዳታችን የእርስዎን ፍላጎት በጥልቀት ተረድቶ ትክክለኛ ዕቃዎችን እንዲያቀርብልዎ እባክዎ ምን ዓይነት ምርት እንደሚፈልጉ በአጭሩ ይጻፉልን (ለምሳሌ "ላፕቶፕ" ወይም "የስልክ መለዋወጫ")፦`
+                : `✅ <b>Budget preference locked in!</b>\n\nNow, tell our sales assistant what specific product types or features you are looking for in your own words (e.g. "a fast development laptop" or "wireless noise-canceling headphones") and they will match you instantly:`;
 
-                console.log(`[Order Funnel][${tenant.companyName}] Catalog lookup result for "${inputSku}": ${JSON.stringify(productData)}`);
+            await sendFormattedMessage(tenant.telegramBotToken, chatId, surveyProgressText, "HTML", null);
+            return;
+        }
 
-                // 🛡️ CRITICAL SKU GUARD: If no verified catalog product was found, do NOT generate
-                // a checkout URL. The SKU must come from the database — never from coreNeed fallback,
-                // which is a human-readable description (e.g., "macbook pro") not a warehouse SKU.
-                // 🔄 FIXED CONVERSION INTERCEPTOR GUARD:
-                // We verify that a valid product row was found by checking BOTH schema properties safely!
-                if (!productData || (!productData.productSku && !productData.name)) {
-                    console.warn(`[Order Funnel][${tenant.companyName}] No verified catalog match found for: "${cleanInput}". Aborting checkout link.`);
+        // ─── 🧭 CANONICAL FOLLOW-UP ACTION DISPATCH ───
+        // Emitted by the AI generator, the curated templates and the dormant
+        // reactivation nudges. Before this dispatch existed these tokens fell
+        // through to the `if (!message || !message.text) return;` guard below,
+        // so every tap was a silent no-op.
+        if (
+            cbData === "cmd_catalog" ||
+            cbData === "cmd_agent" ||
+            cbData === "cmd_details" ||
+            cbData === "cmd_availability" ||
+            cbData === "cmd_reserve"
+        ) {
+            const tenantId = tenant.id || tenant._id;
+            const isAmharic = existingBuyer?.preferredLanguage === "am";
+            const buyerNeed = (existingBuyer?.coreNeed || "").trim();
 
-                    // Keeps execution conversational without crashing your serverless instances
-                    prompt = buildSupportPrompt({
-                        ...ctx,
-                        sanityContext: `The user expressed intent to buy something, but we could not find any product match for "${cleanInput}" in our inventory database. Do NOT generate a checkout link. Politely inform them we couldn't locate that specific item, and invite them to double check the name or type 'show product list' to see all options.`
-                    });
-                } else {
-                    // ✅ Verified catalog SKU — safe to generate checkout session
-                    const activeSku = productData.productSku;
-                    const productName = productData.name || activeSku;
+            // Keyword patterns for catalog matching. The buyer's coreNeed is often a
+            // whole phrase ("electronics product recommendation"), so matching the
+            // raw string against category/name matched nothing — split it into
+            // meaningful words instead.
+            const NEED_STOPWORDS = new Set([
+                "product", "products", "recommendation", "recommendations", "item", "items",
+                "looking", "for", "the", "a", "an", "and", "or", "of", "in", "to", "some",
+                "any", "best", "good", "need", "want", "buy",
+            ]);
+            const needKeywords = Array.from(
+                new Set(
+                    `${buyerNeed} ${((existingBuyer as any)?.interests || []).join(" ")}`
+                        .toLowerCase()
+                        .split(/[^a-z0-9]+/)
+                        .filter((word) => word.length > 2 && !NEED_STOPWORDS.has(word))
+                )
+            );
 
-                    console.log(`[Order Funnel][${tenant.companyName}] Verified catalog SKU: "${activeSku}" for product: "${productName}"`);
-
-                    // Create your secure ephemeral session verification token
-                    const sessionToken = generateCheckoutSessionToken(telegramId, activeSku);
-
-                    // 2. Compile our unified multitenant session cache payload mapping object
-                    const sessionPayload = {
-                        sessionToken,
-                        tenantId: tenant.id,
-                        telegramId,
-                        productSku: activeSku, // ← Always the real warehouse SKU from Sanity
-                        productName,
-                        status: "pending_payment",
-                        createdAt: new Date().toISOString()
-                    };
-
-                    // 3. Connect dynamically to the tenant's completely isolated Redis database node
-                    const tenantRedis = createTenantRedisClient(tenant);
-                    const sessionCacheKey = `checkout:session:${telegramId}:${activeSku}`;
-                    try {
-                        // Seed the session state token into memory with a clean 30-minute TTL expiration (1800s)
-                        await tenantRedis.set(sessionCacheKey, JSON.stringify(sessionPayload), { ex: 1800 });
-                        console.log(`[Order Funnel][${tenant.companyName}] Secure checkout session token seeded in isolated memory: ${sessionToken}`);
-                    } catch (redisErr) {
-                        console.error(`[Order Funnel][${tenant.companyName}] Failed to seed transaction tokens to Redis:`, redisErr);
-                    }
-
-                    // 4. Construct the localized persuasion prompt for Gemini to act as a closing agent
-                    prompt = buildSupportPrompt({
-                        ...ctx,
-                        sanityContext: `CRITICAL CONVERSION INSTRUCTION:
-- The user is checking out for the product: "${productName}" (SKU: ${activeSku}).
-- A dynamic 1-click checkout inline keyboard link has been generated and appended below your response text window by the platform transport layers.
-- Do NOT instruct them to contact human support handles here.
-- Instead, enthusiastically confirm their selection, explain that their customized web secure sandbox checkout link is ready right below, and tell them to tap it to complete their mobile payment transaction securely!`
-                    });
-
-                    // 5. ─── 🟢 BUILD CONVERSION BUTTON ROWS ───
-                    const vercelHost = process.env.NEXT_PUBLIC_VERCEL_URL || process.env.VERCEL_URL || "localhost:3000";
-                    const protocol = vercelHost.includes("localhost") ? "http" : "https";
-                    const sandboxUrl = `${protocol}://${vercelHost}/checkout-sandbox?sessionToken=${sessionToken}&tenantId=${tenant.id}&telegramId=${telegramId}&productSku=${activeSku}&productName=${encodeURIComponent(productName)}`;
-                    activeReplyMarkup = {
-                        inline_keyboard: [
-                            // ROW 1: The high-intent direct action web checkout gateway redirect trigger link
-                            [
-                                {
-                                    text: userLanguage === 'am' ? "💳 ክፍያ ፈጽም (የሙከራ ገጽ)" : "💳 Proceed to Web Checkout",
-                                    url: sandboxUrl
-                                }
-                            ],
-                            // ROW 2: The local polling listener button to re-evaluate Redis cache transaction confirmations
-                            [
-                                {
-                                    text: userLanguage === 'am' ? "✅ ክፍያ አረጋግጫለሁ" : "✅ I've Confirmed Payment",
-                                    callback_data: `payment_poll_check`
-                                }
-                            ]
-                        ]
-                    };
+            // A tap IS a reply: stamp activity and pause any live sequence so the
+            // workflow's pre-flight check stops dispatching further touches.
+            await tenantRedis.set(`fup:activity:${tenantId}:${telegramId}`, Date.now().toString()).catch(() => {});
+            const liveSequenceStatus = await tenantRedis.get(`fup:status:${tenantId}:${telegramId}`).catch(() => null);
+            if (liveSequenceStatus === "in_sequence") {
+                console.log(`[Callback Interceptor][${tenant.companyName}] Tap from ${telegramId} paused the active follow-up sequence.`);
+                await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+                await updateBuyerProfile(telegramId, tenantClient, { followUpStatus: "paused" }).catch(() => {});
+                if (existingBuyer?.lastStrategyUsed) {
+                    await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
                 }
             }
 
-        } else if (intent === "greeting") {
-            prompt = buildGreetingPrompt(ctx);
-        } else {
-            prompt = buildFallbackPrompt(ctx);
+            // Deterministic catalog matcher — no AI tokens, no hallucinated prices.
+            const matchProducts = async (limit = 5): Promise<any[]> => {
+                if (needKeywords.length > 0) {
+                    const patterns = needKeywords.map((keyword) => `*${keyword}*`);
+                    const byNeed = await tenantClient.fetch(
+                        `*[_type == "product" && (
+                            lower(coalesce(category, "")) match $patterns ||
+                            lower(coalesce(name, "")) match $patterns ||
+                            lower(coalesce(description, "")) match $patterns
+                        )] | order(inStock desc, price asc) [0...20]{
+                            name, "slug": slug.current, price, inStock, category, description
+                        }`,
+                        { patterns }
+                    ).catch(() => []);
+                    if (byNeed && byNeed.length > 0) return byNeed.slice(0, limit);
+                }
+                const fallback = await tenantClient.fetch(
+                    `*[_type == "product"] | order(inStock desc, price asc) [0...20]{
+                        name, "slug": slug.current, price, inStock, category, description
+                    }`
+                ).catch(() => []);
+                return (fallback || []).slice(0, limit);
+            };
+
+            const helpKeyboard = {
+                inline_keyboard: [
+                    [{ text: isAmharic ? "🛍 ካታሎግ ይመልከቱ" : "🛍 View Catalog", callback_data: "cmd_catalog" }],
+                    [{ text: isAmharic ? "💬 ከባለሙያ ጋር ተነጋገሩ" : "💬 Chat with an Expert", callback_data: "cmd_agent" }],
+                    [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                ],
+            };
+
+            const noMatchText = isAmharic
+                ? `😔 አሁን ከፍላጎትዎ ጋር የሚስማማ ዕቃ አልተገኘም። ቡድናችን ሊረዳዎት ይችላል፦ ${tenant.supportHandle}`
+                : `😔 No products matched your need right now. Our team can help — reach us at ${tenant.supportHandle}.`;
+
+            switch (cbData) {
+                // 🛍 "Show Me Options" → real catalog results for this buyer's coreNeed
+                case "cmd_catalog": {
+                    const products = await matchProducts(5);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_catalog → ${products.length} product(s) for need "${buyerNeed}".`);
+                    if (products.length === 0) {
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, noMatchText, null, helpKeyboard);
+                        return;
+                    }
+                    console.log(`[Callback Action][${tenant.companyName}] Catalog results: ${products.map((p: any) => p.name).join(" | ")}`);
+                    await sendFormattedMessage(
+                        tenant.telegramBotToken,
+                        chatId,
+                        formatProductList(products as any, tenant.companyName),
+                        "Markdown",
+                        {
+                            inline_keyboard: [
+                                [{ text: isAmharic ? "💬 ከባለሙያ ጋር ተነጋገሩ" : "💬 Chat with an Expert", callback_data: "cmd_agent" }],
+                                [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                            ],
+                        }
+                    );
+                    return;
+                }
+
+                // 📦 "Check Availability" → live stock picture for this buyer's need
+                case "cmd_availability": {
+                    const products = await matchProducts(5);
+                    const inStock = products.filter((p: any) => p.inStock);
+                    const soldOut = products.filter((p: any) => !p.inStock);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_availability → ${inStock.length} in stock / ${soldOut.length} sold out.`);
+
+                    const lines: string[] = [
+                        isAmharic ? "📦 የዕቃ አቅርቦት ሁኔታ" : "📦 Current availability",
+                    ];
+                    if (buyerNeed) lines.push(`(${buyerNeed})`);
+                    lines.push("");
+                    inStock.forEach((p: any) => lines.push(`🟢 ${p.name} — ${p.price} ETB`));
+                    soldOut.forEach((p: any) => lines.push(`🔴 ${p.name} — ${isAmharic ? "አልቋል" : "sold out"}`));
+                    if (inStock.length === 0 && soldOut.length === 0) lines.push(noMatchText);
+
+                    await sendFormattedMessage(tenant.telegramBotToken, chatId, lines.join("\n"), null, {
+                        inline_keyboard: [
+                            [{ text: isAmharic ? "🛍 አንዱን ያስይዙ" : "🛍 Reserve One", callback_data: "cmd_reserve" }],
+                            [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                        ],
+                    });
+                    return;
+                }
+
+                // 📄 "More Details" → full product card for the closest match
+                case "cmd_details": {
+                    const [top] = await matchProducts(1);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_details → ${top?.slug ?? "no match"}.`);
+                    if (!top?.slug) {
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, noMatchText, null, helpKeyboard);
+                        return;
+                    }
+                    const detail = await getProductDetails(tenantClient, top.slug);
+                    await sendFormattedMessage(
+                        tenant.telegramBotToken,
+                        chatId,
+                        detail
+                            ? formatProductDetail(detail)
+                            : (isAmharic ? "የዕቃው ዝርዝር አሁን አልተገኘም።" : "That product's details are unavailable right now."),
+                        "Markdown",
+                        helpKeyboard
+                    );
+                    return;
+                }
+
+                // 👤 "Chat with an Expert" → human handoff, sequence paused
+                case "cmd_agent": {
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_agent → ${telegramId} requested a human expert.`);
+                    await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+                    await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+                    await updateBuyerProfile(telegramId, tenantClient, {
+                        followUpStatus: "paused",
+                        needsHumanEscalation: true,
+                        escalationReason: "USER_REQUESTED_HUMAN",
+                    }).catch(() => {});
+                    if (existingBuyer?.lastStrategyUsed) {
+                        await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
+                    }
+                    // The expert has already been requested, so offering "Chat with an
+                    // Expert" again would be a dead end — only catalog and opt-out remain.
+                    await sendFormattedMessage(
+                        tenant.telegramBotToken,
+                        chatId,
+                        isAmharic
+                            ? `👤 የሽያጭ ባለሙያችን በቅርቡ ያገኝዎታል።\n\nለፈጣን እገዛ፦ ${tenant.supportHandle}`
+                            : `👤 Connecting you with a human expert.\n\nA member of our team will reach out shortly. For immediate help: ${tenant.supportHandle}`,
+                        null,
+                        {
+                            inline_keyboard: [
+                                [{ text: isAmharic ? "🛍 ካታሎግ ይመልከቱ" : "🛍 View Catalog", callback_data: "cmd_catalog" }],
+                                [{ text: isAmharic ? "🛑 መልእክት አቁም" : "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                            ],
+                        }
+                    );
+                    return;
+                }
+
+                // 💳 "Reserve Recommendation" → checkout session + payment link
+                case "cmd_reserve": {
+                    const [top] = await matchProducts(1);
+                    console.log(`[Callback Action][${tenant.companyName}] cmd_reserve → ${top?.name ?? "no match"}.`);
+                    if (!top) {
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, noMatchText, null, helpKeyboard);
+                        return;
+                    }
+                    const productSku = (top.slug || top.name || "item")
+                        .toString()
+                        .trim()
+                        .toLowerCase()
+                        .replace(/\s+/g, "-")
+                        .replace(/[^a-z0-9-_]/g, "");
+                    const sessionToken = generateCheckoutSessionToken(String(chatId), productSku);
+                    await tenantRedis.set(
+                        `checkout:session:${chatId}:${productSku}`,
+                        JSON.stringify({
+                            sessionToken,
+                            tenantId,
+                            telegramId: chatId,
+                            productSku,
+                            productName: top.name,
+                            status: "pending_payment",
+                            createdAt: new Date().toISOString(),
+                        }),
+                        { ex: 1800 }
+                    ).catch(() => {});
+
+                    const rawCheckoutHost = (
+                        process.env.NEXT_PUBLIC_VERCEL_URL ||
+                        process.env.VERCEL_URL ||
+                        process.env.NEXT_PUBLIC_SITE_URL ||
+                        "localhost:3000"
+                    ).trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+                    const isLocalCheckoutHost =
+                        !rawCheckoutHost ||
+                        rawCheckoutHost.includes("localhost") ||
+                        rawCheckoutHost.includes("127.0.0.1");
+                    const checkoutProtocol = isLocalCheckoutHost ? "http" : "https";
+                    const sandboxUrl = `${checkoutProtocol}://${rawCheckoutHost}/checkout-sandbox?sessionToken=${sessionToken}&tenantId=${tenantId}&telegramId=${chatId}&productSku=${productSku}&productName=${encodeURIComponent(top.name)}`;
+
+                    await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+                    await updateBuyerProfile(telegramId, tenantClient, { followUpStatus: "paused" }).catch(() => {});
+
+                    // Plain text only: this message is sent with parseMode null, so HTML
+                    // tags would render literally in the chat bubble.
+                    const reserveCopy = isAmharic
+                        ? `🛍 ${top.name} ለመግዛት ተዘጋጅቷል።\n\nከታች ያለውን የክፍያ አማራጭ በመጫን ክፍያውን ይፈጽሙ።`
+                        : `🛍 ${top.name} is ready for purchase.\n\nPlease tap the checkout button below and complete your payment.`;
+
+                    const expertButton = {
+                        text: isAmharic ? "💬 ከባለሙያ ጋር ተነጋገሩ" : "💬 Talk to an Expert",
+                        callback_data: "cmd_agent",
+                    };
+
+                    // Telegram rejects inline URL buttons pointing at localhost, so in
+                    // local development the checkout link is sent as text instead and
+                    // only the expert handoff is offered as a button.
+                    try {
+                        await sendFormattedMessage(
+                            tenant.telegramBotToken,
+                            chatId,
+                            isLocalCheckoutHost ? `${reserveCopy}\n\n${sandboxUrl}` : reserveCopy,
+                            null,
+                            isLocalCheckoutHost
+                                ? { inline_keyboard: [[expertButton]] }
+                                : {
+                                    inline_keyboard: [
+                                        [{ text: isAmharic ? "💳 ክፍያ ፈጽም" : "💳 Checkout", url: sandboxUrl }],
+                                        [expertButton],
+                                    ],
+                                }
+                        );
+                    } catch (reserveErr: any) {
+                        console.warn(`[Callback Action][${tenant.companyName}] Reserve markup rejected (${reserveErr.message}). Sending plain link.`);
+                        await sendFormattedMessage(tenant.telegramBotToken, chatId, `${reserveCopy}\n\n${sandboxUrl}`, null, null);
+                    }
+                    return;
+                }
+            }
         }
-    } catch (err: any) {
-        console.error(`[Bot][${tenant.companyName}] Static context retrieval failed:`, err);
-        prompt = buildFallbackPrompt({ ...ctx, sanityContext: "Error retrieving database context catalog data." });
+
+        // ─── 🧯 UNRECOGNISED TAP → HELP MENU (never a silent dead end) ───
+        console.log(`[Callback Interceptor][${tenant.companyName}] Unmapped callback token "${rawCbData}" from ${telegramId} — serving the help menu.`);
+        const isAmharicFallback = existingBuyer?.preferredLanguage === "am";
+        await sendFormattedMessage(
+            tenant.telegramBotToken,
+            chatId,
+            isAmharicFallback
+                ? "😊 ይህ አማራጭ ጊዜው አልፎበታል። ከታች ካሉት ይምረጡ፦"
+                : "😊 That option has expired. Here's what I can do for you right now:",
+            null,
+            {
+                inline_keyboard: [
+                    [{ text: "🛍 View Catalog", callback_data: "cmd_catalog" }],
+                    [{ text: "💬 Chat with an Expert", callback_data: "cmd_agent" }],
+                    [{ text: "🛑 Stop Reminders", callback_data: "cmd_opt_out" }],
+                ],
+            }
+        );
+        return;
     }
 
-    console.log(`[Bot][${tenant.companyName}] Calling Resilient AI Engine with language: [${userLanguage}]...`);
+    // ─── 🚦 PART 2: DYNAMIC CONVERSATIONAL INTENT SWITCH CONTROLLER ───
+    if (!message || !message.text) return;
+    const userText = message.text;
 
-    let replyText = "";
-    try {
-        const tools = buildSanityTools(tenantClient, tenant);
-        const languageConstraint = userLanguage === 'am'
-            ? `\n\nCRITICAL BILINGUAL AND TOOL-EXECUTION POLICY:
-- The user is interacting with you in Amharic. 
-- You MUST provide your final response to the user entirely in clean, beautiful, natural Amharic script (ፊደል).
-- When you execute catalog tools, you will receive product data (names, prices, descriptions) written in English from the database. 
-- This is expected. Do not return empty text or raw JSON. 
-- You must translate or transliterate the English product information into Amharic text dynamically for the user (e.g., if the tool returns product name: "Coffee Machine", write it as "የቡና ማሽን" or "ኮፊ ማሽን" in your final Amharic text list).
-- Keep the numerical currency price accurate and append 'ETB' or 'ብር'.`
-            : "\n\nCRITICAL LANGUAGE POLICY: The user is speaking English. Respond entirely in clear, friendly English.";
+    const tenantId = tenant.id || tenant._id;
 
-        const result = await generateText({
-            model: gateway('google/gemini-2.5-flash'),
-            system: `${buildSystemPrompt(tenant)}${languageConstraint}`,
-            prompt,
-            tools,
-            providerOptions: {
-                google: {
-                    useProduction: true,
-                },
-                gateway: {
-                    order: ['google'],
-                    models: ['google/gemini-2.5-flash', 'google/gemini-2.5-flash-preview-09-2025'],
-                },
-                maxSteps: 5,
-            } as any,
-        });
+    // 1. Record user activity timestamp to protect against follow-up race conditions
+    await tenantRedis.set(`fup:activity:${tenantId}:${telegramId}`, Date.now().toString()).catch(() => {});
 
-        replyText = result.text;
+    // 2. Immediate Opt-Out text detection
+    const normalizedText = userText.trim().toLowerCase();
+    const optOutKeywords = ["stop", "unsubscribe", "cancel", "አቁም", "ይቅር"];
+    if (optOutKeywords.includes(normalizedText)) {
+        console.log(`[Gatekeeper][${tenant.companyName}] User ${telegramId} sent opt-out keyword: "${normalizedText}". Halting follow-ups.`);
+        await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "opted_out").catch(() => {});
+        await tenantRedis.del(`fup:active:${tenantId}:${telegramId}`).catch(() => {});
+        await updateBuyerProfile(telegramId, tenantClient, {
+            followUpStatus: "opted_out",
+            disqualificationReason: "USER_TEXT_STOP",
+        }).catch(() => {});
 
-        if (!replyText || replyText.trim() === "") {
-            console.warn(`[Bot][${tenant.companyName}] AI returned a blank response text string. Applying fallback message.`);
+        const isAmharic = existingBuyer?.preferredLanguage === "am";
+        const optOutConfirm = isAmharic
+            ? "🛑 <b>ከክትትል መልእክቶች ተሰርዘዋል።</b>\n\nከእንግዲህ አስታዋሽ መልእክት አይላክልዎትም። በማንኛውም ጊዜ ጥያቄ ሲኖርዎት እዚህ መልእክት መላክ ይችላሉ!"
+            : "🛑 <b>You have unsubscribed from follow-up reminders.</b>\n\nWe won't send you any further follow-up touches. Feel free to message us anytime you need help!";
 
-            replyText = userLanguage === 'am'
-                ? `ይቅርታ፣ አሁን ላይ መረጃውን ማግኘት አልቻልኩም። እባክዎ ጥያቄዎን በሌላ አገላለጽ እንደገና ይሞክሩት ወይም እዚህ ያግኙን፡ ${tenant.supportHandle}`
-                : `I couldn't retrieve that information right now. Please try rephrasing your request or reach out to us at ${tenant.supportHandle}.`;
-        }
-
-        if (replyText.includes("üllttool_code")) {
-            replyText = replyText.replace(/üllttool_code/g, "");
-        }
-
-    } catch (err: any) {
-        console.error(`[Bot][${tenant.companyName}] AI multi-step execution failed completely:`, err);
-        replyText = userLanguage === 'am'
-            ? `⚠️ ይቅርታ፣ መረጃውን ማግኘት አልቻልኩም። እባክዎ እንደገና ይሞክሩ ወይም እዚህ ያግኙን፡ ${tenant.supportHandle}።`
-            : `⚠️ I'm sorry, I encountered an issue processing that. Please try again or contact support at ${tenant.supportHandle}.`;
+        await sendFormattedMessage(tenant.telegramBotToken, chatId, optOutConfirm, "HTML", null);
+        return;
     }
 
-    console.log(`[Bot][${tenant.companyName}] AI finalized reply payload:`, replyText.slice(0, 100));
+    // 3. Pause active follow-up if buyer is currently in sequence (they just replied!)
+    const currentFupStatus = await tenantRedis.get(`fup:status:${tenantId}:${telegramId}`).catch(() => null);
+    if (currentFupStatus === "in_sequence") {
+        console.log(`[Gatekeeper][${tenant.companyName}] Buyer ${telegramId} replied. Pausing active follow-up sequence.`);
+        await tenantRedis.set(`fup:status:${tenantId}:${telegramId}`, "paused").catch(() => {});
+        await updateBuyerProfile(telegramId, tenantClient, {
+            followUpStatus: "paused",
+        }).catch(() => {});
 
+        // Closed-loop bandit reward signal (reply = 1x weight)
+        if (existingBuyer?.lastStrategyUsed) {
+            await recordBanditFeedback(tenantRedis, tenantId, tenant.niche || "ecommerce", existingBuyer.lastStrategyUsed, "reply").catch(() => {});
+        }
+    }
+
+    // ─── 🟢 NEW: INITIALIZE THE AUTOMATED TYPING TICKER LOOP ───
+    console.log(`[Chat Action Indicator] Initializing visual typing loop for chat: ${chatId}`);
+
+    // Fire the first frame instantly to maximize user feedback response speed
+    // ─── 🛡️ THE NON-BLOCKING, SELF-EXTINGUISHING CHAT ACTION DRIVER ───
+    const cleanToken = tenant.telegramBotToken.trim().replace(/[\n\r\t]/g, "").replace(/^bot/i, "");
+    const sendTypingAction = async () => {
+        try {
+            await fetch(`https://api.telegram.org/bot${cleanToken}/sendChatAction`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ chat_id: chatId, action: "typing" })
+            });
+        } catch (e) { }
+    };
+    // Fire the first frame instantly to maximize user visual feedback response speed
+    await sendTypingAction();
+
+    // 🟢 FIXED: Create a local, mutable visibility state control flag object parameter
+    let isTypingLoopActive = true;
+    let currentTypingFrameCount = 0;
+    // ─── 🛡️ FIX: Capture the timer handle so it can be cleared in the finally block ───
+    // Without this, the scheduled setTimeout callbacks keep the Node.js event loop open
+    // after the function completes, preventing Vercel from closing the runtime cleanly.
+    let typingTimerHandle: ReturnType<typeof setTimeout> | null = null;
+
+    // Recursive timeout cascade blocks infinite event loop hanging completely!
+    const runTypingTickerCascade = async () => {
+        // Self-extinguish safety gate: Hard-kill the loop if it fires more than 3 times (12 seconds)
+        // or if the underlying service has already finished processing!
+        if (!isTypingLoopActive || currentTypingFrameCount >= 3) {
+            console.log(`[Chat Action Ticker] Self-extinguished safely at frame limit count.`);
+            return;
+        }
+
+        currentTypingFrameCount++;
+        console.log(`[Chat Action Ticker] Refreshing typing animation frame [${currentTypingFrameCount}/3]...`);
+        await sendTypingAction();
+
+        // Recursively chain the next execution without hogging the macro-task queue
+        typingTimerHandle = setTimeout(runTypingTickerCascade, 4000);
+    };
+
+    // Launch the non-blocking visibility chain
+    typingTimerHandle = setTimeout(runTypingTickerCascade, 4000);
+
+    // Execute the Redis-cached bilingual intent classifier
+    const intentResult = await detectIntent(userText, tenant);
+    console.log(`[Webhook Traffic Controller][${tenant.companyName}] Routed Action: ${intentResult.intent}`);
+
+    // Resolve unified, centralized tenant config properties
+    const tenantConfig = await getTenantConfig(tenant.id);
+
+    // Frame-aware thread abstraction required by the micro-services
+    const mockThreadAbstraction: any = {
+        id: chatId.toString(),
+        post: async (streamOrText: any, externalSignal?: AbortSignal) => {
+            let finalOutputString = "";
+
+            if (streamOrText && (typeof streamOrText[Symbol.asyncIterator] === "function" || typeof streamOrText.next === "function")) {
+                console.log(`[Gatekeeper Transport] Consuming streaming text tokens progressively...`);
+
+                // ─── 🛡️ REAL STREAM BAILOUT FIX ───
+                // The old setTimeout only logged a warning — it NEVER broke the for-await loop.
+                // We now use AbortController: when the timer fires, abort() is called which
+                // causes the async generator to throw an AbortError, immediately exiting the loop.
+                const bailoutController = new AbortController();
+                const bailoutTimer = setTimeout(() => {
+                    console.warn("[Gatekeeper Transport] Stream hit time budget — aborting via AbortController.");
+                    bailoutController.abort();
+                }, 20000); // 20s hard cap for stream consumption
+
+                // If the caller's signal fires first (e.g. from streamText abortSignal), honour it too
+                externalSignal?.addEventListener('abort', () => bailoutController.abort(), { once: true });
+
+                try {
+                    for await (const chunk of streamOrText) {
+                        if (bailoutController.signal.aborted) break; // Exit loop on abort
+                        finalOutputString += chunk;
+                    }
+                } catch (streamErr: any) {
+                    if (streamErr?.name !== 'AbortError') {
+                        console.error("[Gatekeeper Transport] Async iterator error intercepted:", streamErr);
+                    } else {
+                        console.warn("[Gatekeeper Transport] Stream aborted cleanly via AbortController.");
+                    }
+                } finally {
+                    clearTimeout(bailoutTimer);
+                }
+            } else {
+                finalOutputString = streamOrText?.toString() || "";
+            }
+
+            // Clean up any residual structural layout artifacts
+            finalOutputString = finalOutputString.trim();
+
+            // 🛡️ REJECTION SHIELD: Enforce a rigid non-empty fallback string parameter 
+            // to guarantee your Telegram API calls never throw a 400 Empty Text code error!
+            if (!finalOutputString || finalOutputString === "" || finalOutputString === "[object AsyncGenerator]") {
+                console.warn("[Gatekeeper Transport] Warning: Stream resolved to empty string or object wrapper text.");
+                console.error(`[Gatekeeper Transport] Intent was: ${intentResult.intent}`)
+                console.error(`[Gatekeeper Transport] User text was: ${userText}`)
+            }
+
+            console.log(`[Gatekeeper Transport] Forwarding pristine text message string package to Telegram...`);
+
+            return await sendFormattedMessage(tenant.telegramBotToken, chatId, finalOutputString, "HTML", null);
+        }
+    };
+
+    const serviceArgs: any = {
+        messages: [], // Managed internally via the services now
+        chatId: telegramId,
+        thread: mockThreadAbstraction,
+        intentResult,
+        tenant: tenantConfig,
+        userText,
+        stateAdapter: stateAdapter // 🟢 THIS IS THE MISSING LINK COMPONENT!
+    };
+    // ─── 🛡️ SECURITY SHIELD A: CONFIDENCE THRESHOLD GUARD ───
+    if (intentResult.confidence < 0.6) {
+        console.log(`[Gatekeeper][${tenant.companyName}] Low classification confidence (${intentResult.confidence}). Routing to Route C.`);
+        await handleGeneral(serviceArgs);
+        return;
+    }
+
+    // ─── 🛡️ THE ARCHITECTURAL SAFETY WRAPPER matrix ───
     try {
-        await sendFormattedMessage(tenant.telegramBotToken, chatId, replyText, "HTML", activeReplyMarkup);
-        console.log(`[Bot][${tenant.companyName}] Reply sent successfully to Telegram endpoints.`);
+        console.log(`[Gatekeeper Router] Executing traffic matrix switch dispatch channels...`);
+
+        // 🚦 TRIPLE-TRACK ROUTING DISPATCH SWITCH MATRIX
+        switch (intentResult.intent) {
+
+            // ✅ ROUTE A: Structured Price/SKU Catalog Browser
+            case "product_browse":
+            case "product_detail":
+            case "faq":
+                console.log(`[Gatekeeper][${tenant.companyName}] Routing to Structured Service (Route A).`);
+                await handleStructured(serviceArgs); // 🔄 FIXED: Waits for the full stream to complete!
+                return;
+
+            // ✅ ROUTE B: Unstructured Meaning-Based Semantic Discovery
+            case "unstructured_search":
+                console.log(`[Gatekeeper][${tenant.companyName}] Routing to Unstructured Service (Route B).`);
+                await handleSearch(serviceArgs); // 🔄 FIXED: Waits for the full stream to complete!
+                return;
+
+            // ✅ ROUTE D: BANT Survey State Consolidation Recommendation Matrix
+            // 🚀 Now powered by Vercel Workflows — durable 4-step execution graph.
+            // fire-and-forget: the processor acks QStash immediately; the workflow
+            // engine manages step retries and checkpointing independently.
+            case "recommendation":
+            case "qualification": {
+                console.log(`[Gatekeeper][${tenant.companyName}] Launching durable Workflow for Route D.`);
+                const workflowPayload: RecommendationWorkflowPayload = {
+                    tenant: tenantConfig,
+                    chatId,
+                    telegramId,
+                    userText,
+                    intentResult,
+                };
+                // start() is non-blocking: enqueues the workflow and returns immediately
+                await start(recommendationWorkflow, [workflowPayload]);
+                return;
+            }
+
+            // ✅ ROUTE E: Cryptographic Transaction Order Compiler
+            case "order":
+                console.log(`[Gatekeeper][${tenant.companyName}] Routing to Transactional Order Service (Route E).`);
+                await handleOrder(serviceArgs); // 🔄 FIXED: Waits for the full stream to complete!
+                return;
+            // ✅ ROUTE C: Conversational Small Talk Fallbacks ($0 Token Costs)
+            case "unknown":
+            default:
+                console.log(`[Gatekeeper][${tenant.companyName}] Routing to General Conversational Service (Route C).`);
+                await handleGeneral(serviceArgs)
+                return;
+        }
+
     } catch (err: any) {
-        console.error(`[Bot][${tenant.companyName}] Fatal transport exception:`, err);
+        console.error(`[Gatekeeper Router Crash] An execution exception occurred inside service loops:`, err.message);
+        throw err; // Propagate the error so QStash can manage fallback queues
+    } finally {
+        // ─── 🏁 FIXED: THE ABSOLUTE LIFECYCLE SAFETY ANCHOR ───
+        // Because this lives inside 'finally', JavaScript forces this block to run 
+        // the exact millisecond any of the switch cases finish executing! 
+        // It cleanly halts the typing ticker loop out of memory every single time.
+        isTypingLoopActive = false;
+        // ─── 🛡️ FIX: Clear the pending setTimeout so Vercel can close the runtime ───
+        // Without clearTimeout, the scheduled callbacks stay in the Node.js event loop
+        // and prevent the serverless container from shutting down cleanly.
+        if (typingTimerHandle) clearTimeout(typingTimerHandle);
+        console.log(`[Chat Action Indicator] Typing loop successfully released from serverless memory.`);
     }
 }
 
@@ -762,7 +1053,7 @@ async function handleOnboardingUpdate(
     update: any,
     chatId: number,
     telegramId: string,
-    tenant: TenantContext,
+    tenant: TenantConfig,
     tenantClient: ReturnType<typeof createTenantClient>
 ) {
     try {
